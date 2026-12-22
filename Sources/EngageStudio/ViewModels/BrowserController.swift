@@ -504,6 +504,7 @@ public final class BrowserController: NSObject {
     public var tabs: [BrowserTab] = []
     public var activeTabId: UUID
     public var closedTabURLs: [String] = []
+    public let history: HistoryStore
 
     // Protection & Ad Accelerator state (persisted in UserDefaults so settings.json stays v1.1.0-compatible)
     public var contentBlockerActive: Bool
@@ -546,6 +547,7 @@ public final class BrowserController: NSObject {
 
     public override init() {
         let defaults = UserDefaults.standard
+        self.history = HistoryStore()
         self.contentBlockerActive = defaults.object(forKey: Self.blockerEnabledKey) == nil ? true : defaults.bool(forKey: Self.blockerEnabledKey)
         self.cosmeticsEnabled = defaults.object(forKey: Self.cosmeticsEnabledKey) == nil ? true : defaults.bool(forKey: Self.cosmeticsEnabledKey)
         self.videoAccelEnabled = defaults.object(forKey: Self.videoEnabledKey) == nil ? true : defaults.bool(forKey: Self.videoEnabledKey)
@@ -929,9 +931,16 @@ public final class BrowserController: NSObject {
         }
     }
 
-    func tabDidUpdateTitle(_ tab: BrowserTab) {}
+    func tabDidUpdateTitle(_ tab: BrowserTab) {
+        if !tab.isNewTabPage, let url = tab.webView.url, blockedDomainMatch(for: url) == nil {
+            history.updateTitle(for: url, title: tab.pageTitle)
+        }
+    }
 
     func tabDidFinishLoading(_ tab: BrowserTab, url: URL) {
+        if blockedDomainMatch(for: url) == nil {
+            history.recordVisit(url: url, title: tab.webView.title)
+        }
         if tab.id == activeTabId {
             onPageFinished?(url)
         }

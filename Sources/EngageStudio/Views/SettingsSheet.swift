@@ -192,11 +192,16 @@ struct SettingsSheet: View {
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
-                            Text("\(state.drafts.count) drafts · \(state.platforms.count) platforms · persistent WebKit cookies preserved")
+                            Text("\(state.drafts.count) drafts · \(state.platforms.count) platforms · \(state.browser.history.entries.count) history entries · persistent WebKit cookies preserved")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
                         Spacer()
+                        Button("Clear History") {
+                            state.browser.history.clearAll()
+                            state.showToast("Cleared browsing history")
+                        }
+                        .disabled(state.browser.history.entries.isEmpty)
                         Button("Backup Now") {
                             state.backupDataNow()
                         }

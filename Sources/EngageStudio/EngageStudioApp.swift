@@ -57,6 +57,11 @@ struct EngageStudioApp: App {
                 }
                 .keyboardShortcut("l", modifiers: .command)
 
+                Button("Show History (New Tab)") {
+                    state.browser.createNewTab(switchToTab: true)
+                }
+                .keyboardShortcut("y", modifiers: .command)
+
                 Button("Reload Page") {
                     state.browser.reload()
                 }

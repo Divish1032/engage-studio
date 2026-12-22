@@ -34,7 +34,22 @@ struct WebViewContainer: NSViewRepresentable {
 struct BrowserPaneView: View {
     @Bindable var state: AppState
     @FocusState private var isFindFieldFocused: Bool
+    @FocusState private var isNewTabSearchFocused: Bool
     @State private var newTabQuery = ""
+    @State private var newTabHighlightIndex: Int?
+    @State private var showNewTabSuggestions = false
+    @State private var hideNewTabSuggestionsTask: Task<Void, Never>?
+    @State private var confirmClearHistory = false
+
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f
+    }()
+
+    private var newTabSuggestions: [HistoryEntry] {
+        state.browser.history.suggestions(for: newTabQuery, limit: 7)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -271,99 +286,193 @@ struct BrowserPaneView: View {
     // MARK: - New Tab Start Page
 
     private var newTabPage: some View {
-        let quickLinks: [(name: String, url: String, symbol: String, hex: String)] = [
-            ("YouTube", "https://www.youtube.com", "play.rectangle.fill", "#FF0033"),
-            ("Reddit", "https://www.reddit.com", "bubble.left.and.bubble.right.fill", "#FF4500"),
-            ("Hacker News", "https://news.ycombinator.com", "chevron.left.forwardslash.chevron.right", "#FF6600"),
-            ("X / Twitter", "https://x.com", "at", "#1DA1F2"),
-            ("GitHub", "https://github.com", "curlybraces", "#8B949E"),
-            ("LinkedIn", "https://www.linkedin.com", "briefcase.fill", "#0A66C2"),
-            ("Wikipedia", "https://en.wikipedia.org", "book.fill", "#64748B"),
-            ("Google", "https://www.google.com", "magnifyingglass", "#4285F4")
+        let quickLinks: [(name: String, url: String, host: String)] = [
+            ("YouTube", "https://www.youtube.com", "youtube.com"),
+            ("Reddit", "https://www.reddit.com", "reddit.com"),
+            ("Hacker News", "https://news.ycombinator.com", "news.ycombinator.com"),
+            ("X / Twitter", "https://x.com", "x.com"),
+            ("GitHub", "https://github.com", "github.com"),
+            ("LinkedIn", "https://www.linkedin.com", "linkedin.com"),
+            ("Wikipedia", "https://en.wikipedia.org", "en.wikipedia.org"),
+            ("Google", "https://www.google.com", "google.com")
         ]
+        let mostVisited = state.browser.history.mostVisitedSites(limit: 8)
+        let recentSites = state.browser.history.recentSites(limit: 8)
 
         return ScrollView {
-            VStack(spacing: 28) {
-                Spacer(minLength: 48)
+            VStack(spacing: 26) {
+                Spacer(minLength: 32)
 
-                VStack(spacing: 8) {
-                    Image(systemName: "safari.fill")
-                        .font(.system(size: 38))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Color(hex: "#FF4500"), Color(hex: "#4F46E5")],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                VStack(spacing: 6) {
                     Text("New Tab")
                         .font(.system(size: 26, weight: .bold))
-                    Text("Browse normally, watch fullscreen video, or draft replies with Engage Studio.")
+                    Text("Search your history or the web, jump back into recent pages, or browse freely.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
 
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Search Google or enter a website URL...", text: $newTabQuery)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14))
-                        .onSubmit {
-                            let target = newTabQuery
-                            newTabQuery = ""
-                            state.browser.load(urlString: target)
-                        }
-                    if !newTabQuery.isEmpty {
-                        Button("Go") {
-                            let target = newTabQuery
-                            newTabQuery = ""
-                            state.browser.load(urlString: target)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(maxWidth: 520)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.12), lineWidth: 1))
-                .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 140), spacing: 12)], spacing: 12) {
-                    ForEach(quickLinks, id: \.name) { item in
-                        Button {
-                            state.browser.load(urlString: item.url)
-                        } label: {
-                            VStack(spacing: 8) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color(hex: item.hex).opacity(0.14))
-                                        .frame(width: 46, height: 46)
-                                    Image(systemName: item.symbol)
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(Color(hex: item.hex))
-                                }
-                                Text(item.name)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.primary)
+                // Search bar with live history autocomplete
+                VStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                        TextField("Search Google, URL, or history...", text: $newTabQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14.5))
+                            .focused($isNewTabSearchFocused)
+                            .onKeyPress(.downArrow) {
+                                moveNewTabHighlight(delta: 1)
+                                return .handled
                             }
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: .infinity)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.75))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
-                            )
+                            .onKeyPress(.upArrow) {
+                                moveNewTabHighlight(delta: -1)
+                                return .handled
+                            }
+                            .onKeyPress(.escape) {
+                                showNewTabSuggestions = false
+                                newTabHighlightIndex = nil
+                                isNewTabSearchFocused = false
+                                return .handled
+                            }
+                            .onSubmit {
+                                submitNewTabSearch()
+                            }
+                        if !newTabQuery.isEmpty {
+                            Button {
+                                newTabQuery = ""
+                                newTabHighlightIndex = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button("Go") {
+                                submitNewTabSearch()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(isNewTabSearchFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.12), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+
+                    if showNewTabSuggestions && (!newTabQuery.isEmpty || !newTabSuggestions.isEmpty) {
+                        HistorySuggestionsDropdown(
+                            query: newTabQuery,
+                            suggestions: newTabSuggestions,
+                            highlightedIndex: newTabHighlightIndex,
+                            platforms: state.platforms,
+                            onSelectURL: { target in
+                                hideNewTabSuggestionsTask?.cancel()
+                                showNewTabSuggestions = false
+                                newTabHighlightIndex = nil
+                                newTabQuery = ""
+                                state.browser.load(urlString: target)
+                            },
+                            onRemoveEntry: { entry in
+                                state.browser.history.removeEntry(id: entry.id)
+                            },
+                            onClearHistory: {
+                                confirmClearHistory = true
+                            }
+                        )
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
-                .frame(maxWidth: 560)
+                .frame(maxWidth: 600)
+                .onChange(of: isNewTabSearchFocused) { _, focused in
+                    if focused {
+                        hideNewTabSuggestionsTask?.cancel()
+                        showNewTabSuggestions = !newTabQuery.isEmpty
+                    } else {
+                        hideNewTabSuggestionsTask?.cancel()
+                        hideNewTabSuggestionsTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 160_000_000)
+                            guard !Task.isCancelled else { return }
+                            if !isNewTabSearchFocused {
+                                showNewTabSuggestions = false
+                                newTabHighlightIndex = nil
+                            }
+                        }
+                    }
+                }
+                .onChange(of: newTabQuery) { _, updated in
+                    newTabHighlightIndex = nil
+                    if isNewTabSearchFocused {
+                        showNewTabSuggestions = !updated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                }
+
+                // Section 1: Most Used / Quick Start (up to 8)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Label(
+                            mostVisited.isEmpty ? "Quick Start" : "Most Visited",
+                            systemImage: mostVisited.isEmpty ? "sparkles" : "star.fill"
+                        )
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        Spacer()
+                        if !mostVisited.isEmpty {
+                            Text("\(mostVisited.count) sites")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+
+                    if mostVisited.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 150), spacing: 12)], spacing: 12) {
+                            ForEach(quickLinks, id: \.name) { item in
+                                quickTile(name: item.name, host: item.host, url: item.url, subtitle: nil)
+                            }
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 150), spacing: 12)], spacing: 12) {
+                            ForEach(mostVisited) { site in
+                                quickTile(
+                                    name: site.displayName,
+                                    host: site.host,
+                                    url: site.url,
+                                    subtitle: "\(site.totalVisits) visit\(site.totalVisits == 1 ? "" : "s")",
+                                    onRemove: { state.browser.history.removeHost(site.host) }
+                                )
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: 680)
+
+                // Section 2: Recently Used (up to 8)
+                if !recentSites.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("Recently Used", systemImage: "clock.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button("Clear History") {
+                                confirmClearHistory = true
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                        }
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 340), spacing: 10)], spacing: 10) {
+                            ForEach(recentSites) { entry in
+                                recentRowCard(entry)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 680)
+                }
 
                 HStack(spacing: 14) {
                     Label(
@@ -378,18 +487,155 @@ struct BrowserPaneView: View {
                     Text("·")
                         .foregroundStyle(.tertiary)
 
-                    Label("⌘T New Tab  ·  ⌘W Close  ·  ⌘⇧I Toggle Studio", systemImage: "keyboard")
+                    Label("⌘T New Tab  ·  ⌘L Search History  ·  ⌘⇧I Toggle Studio", systemImage: "keyboard")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.top, 4)
 
-                Spacer(minLength: 40)
+                Spacer(minLength: 32)
             }
             .padding(24)
             .frame(maxWidth: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .confirmationDialog("Clear Browsing History?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
+            Button("Clear History", role: .destructive) {
+                state.browser.history.clearAll()
+                state.showToast("Cleared browsing history")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes all saved URLs, Most Visited, and Recently Used entries from history.json.")
+        }
+    }
+
+    private func quickTile(
+        name: String,
+        host: String,
+        url: String,
+        subtitle: String?,
+        onRemove: (() -> Void)? = nil
+    ) -> some View {
+        Button {
+            state.browser.load(urlString: url)
+        } label: {
+            VStack(spacing: 8) {
+                SiteMonogramIcon(host: host, platforms: state.platforms, size: 44)
+                VStack(spacing: 2) {
+                    Text(name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.75))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open in Current Tab") { state.browser.load(urlString: url) }
+            Button("Open in New Tab") { state.browser.createNewTab(urlString: url, switchToTab: true) }
+            Button("Copy URL") { BrowserController.copyToClipboard(url) }
+            if let onRemove {
+                Divider()
+                Button("Remove from Most Visited", role: .destructive) { onRemove() }
+            }
+        }
+    }
+
+    private func recentRowCard(_ entry: HistoryEntry) -> some View {
+        Button {
+            state.browser.load(urlString: entry.url)
+        } label: {
+            HStack(spacing: 10) {
+                SiteMonogramIcon(host: entry.host, platforms: state.platforms, size: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.displayTitle)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(entry.host)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text(Self.relativeFormatter.localizedString(for: entry.lastVisitedAt, relativeTo: Date()))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.75))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open in Current Tab") { state.browser.load(urlString: entry.url) }
+            Button("Open in New Tab") { state.browser.createNewTab(urlString: entry.url, switchToTab: true) }
+            Button("Copy URL") { BrowserController.copyToClipboard(entry.url) }
+            Divider()
+            Button("Remove from History", role: .destructive) {
+                state.browser.history.removeEntry(id: entry.id)
+            }
+        }
+    }
+
+    private func moveNewTabHighlight(delta: Int) {
+        let count = newTabSuggestions.count
+        guard count > 0 else { return }
+        showNewTabSuggestions = true
+        if let idx = newTabHighlightIndex {
+            let next = idx + delta
+            if next < 0 { newTabHighlightIndex = nil }
+            else if next >= count { newTabHighlightIndex = count - 1 }
+            else { newTabHighlightIndex = next }
+        } else {
+            newTabHighlightIndex = delta > 0 ? 0 : count - 1
+        }
+    }
+
+    private func submitNewTabSearch() {
+        if let idx = newTabHighlightIndex, newTabSuggestions.indices.contains(idx) {
+            let chosen = newTabSuggestions[idx].url
+            showNewTabSuggestions = false
+            newTabHighlightIndex = nil
+            newTabQuery = ""
+            state.browser.load(urlString: chosen)
+        } else {
+            let target = newTabQuery
+            showNewTabSuggestions = false
+            newTabHighlightIndex = nil
+            newTabQuery = ""
+            state.browser.load(urlString: target)
+        }
     }
 
     private var progressBar: some View {

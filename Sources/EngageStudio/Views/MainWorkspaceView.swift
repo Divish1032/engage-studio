@@ -4,13 +4,29 @@ public struct MainWorkspaceView: View {
     @Bindable var state: AppState
     @FocusState private var isAddressBarFocused: Bool
     @State private var showShieldPopover = false
+    @State private var showAddressSuggestions = false
+    @State private var addressHighlightIndex: Int?
+    @State private var hideSuggestionsTask: Task<Void, Never>?
+    @State private var confirmClearHistory = false
 
     public init(state: AppState) {
         self.state = state
     }
 
+    private var currentSuggestions: [HistoryEntry] {
+        // When the bar holds the exact current page URL, show recent history so clicking doesn't hide everything.
+        let raw = state.browser.addressBarText
+        let effectiveQuery = raw == state.browser.currentURLString ? "" : raw
+        return state.browser.history.suggestions(for: effectiveQuery, limit: 8)
+    }
+
+    private var effectiveSuggestionQuery: String {
+        let raw = state.browser.addressBarText
+        return raw == state.browser.currentURLString ? "" : raw
+    }
+
     public var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: .top) {
             HSplitView {
                 BrowserPaneView(state: state)
                     .frame(minWidth: 520, idealWidth: 820)
@@ -21,25 +37,82 @@ public struct MainWorkspaceView: View {
                 }
             }
 
+            if showAddressSuggestions {
+                HistorySuggestionsDropdown(
+                    query: effectiveSuggestionQuery,
+                    suggestions: currentSuggestions,
+                    highlightedIndex: addressHighlightIndex,
+                    platforms: state.platforms,
+                    onSelectURL: { target in
+                        dismissAddressSuggestions()
+                        state.browser.load(urlString: target)
+                    },
+                    onRemoveEntry: { entry in
+                        state.browser.history.removeEntry(id: entry.id)
+                    },
+                    onClearHistory: {
+                        confirmClearHistory = true
+                    }
+                )
+                .frame(maxWidth: 600)
+                .padding(.top, 6)
+                .padding(.horizontal, 24)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .zIndex(50)
+            }
+
             if let toast = state.toast {
-                HStack(spacing: 8) {
-                    Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(toast.isError ? .red : .green)
-                    Text(toast.text)
-                        .font(.system(size: 12, weight: .medium))
+                VStack {
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(toast.isError ? .red : .green)
+                        Text(toast.text)
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                    .padding(.bottom, 16)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
-                .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.2), value: state.toast)
+        .animation(.easeOut(duration: 0.16), value: state.toast)
+        .animation(.easeOut(duration: 0.12), value: showAddressSuggestions)
         .onChange(of: state.browser.focusAddressBarToken) { _, _ in
             isAddressBarFocused = true
+            openAddressSuggestions()
+        }
+        .onChange(of: isAddressBarFocused) { _, focused in
+            if focused {
+                openAddressSuggestions()
+            } else {
+                // Brief delay so clicks inside the dropdown register before unmounting.
+                hideSuggestionsTask?.cancel()
+                hideSuggestionsTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    guard !Task.isCancelled else { return }
+                    if !isAddressBarFocused {
+                        showAddressSuggestions = false
+                        addressHighlightIndex = nil
+                    }
+                }
+            }
+        }
+        .onChange(of: state.browser.addressBarText) { _, _ in
+            addressHighlightIndex = nil
+        }
+        .confirmationDialog("Clear Browsing History?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
+            Button("Clear History", role: .destructive) {
+                state.browser.history.clearAll()
+                state.showToast("Cleared browsing history")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes all saved URLs, Most Visited, and Recently Used entries from history.json.")
         }
         .navigationTitle("")
         .toolbar {
@@ -80,7 +153,7 @@ public struct MainWorkspaceView: View {
 
             ToolbarItem(placement: .principal) {
                 addressBar
-                    .frame(minWidth: 260, idealWidth: 520, maxWidth: 780)
+                    .frame(minWidth: 260, idealWidth: 540, maxWidth: 780)
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -132,6 +205,34 @@ public struct MainWorkspaceView: View {
         }
         .sheet(isPresented: $state.showPlatformManagerSheet) {
             PlatformManagerSheet(state: state)
+        }
+    }
+
+    private func openAddressSuggestions() {
+        hideSuggestionsTask?.cancel()
+        showAddressSuggestions = true
+    }
+
+    private func dismissAddressSuggestions() {
+        hideSuggestionsTask?.cancel()
+        showAddressSuggestions = false
+        addressHighlightIndex = nil
+        isAddressBarFocused = false
+    }
+
+    private func moveAddressHighlight(delta: Int) {
+        let count = currentSuggestions.count
+        guard count > 0 else { return }
+        if !showAddressSuggestions {
+            showAddressSuggestions = true
+        }
+        if let idx = addressHighlightIndex {
+            let next = idx + delta
+            if next < 0 { addressHighlightIndex = nil }
+            else if next >= count { addressHighlightIndex = count - 1 }
+            else { addressHighlightIndex = next }
+        } else {
+            addressHighlightIndex = delta > 0 ? 0 : count - 1
         }
     }
 
@@ -199,14 +300,34 @@ public struct MainWorkspaceView: View {
             .textFieldStyle(.plain)
             .font(.system(size: 13.5))
             .focused($isAddressBarFocused)
+            .onKeyPress(.downArrow) {
+                moveAddressHighlight(delta: 1)
+                return .handled
+            }
+            .onKeyPress(.upArrow) {
+                moveAddressHighlight(delta: -1)
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                dismissAddressSuggestions()
+                return .handled
+            }
             .onSubmit {
-                state.browser.load(urlString: state.browser.addressBarText)
-                isAddressBarFocused = false
+                if let idx = addressHighlightIndex, currentSuggestions.indices.contains(idx) {
+                    let chosen = currentSuggestions[idx].url
+                    dismissAddressSuggestions()
+                    state.browser.load(urlString: chosen)
+                } else {
+                    let target = state.browser.addressBarText
+                    dismissAddressSuggestions()
+                    state.browser.load(urlString: target)
+                }
             }
 
             if !state.browser.addressBarText.isEmpty && isAddressBarFocused {
                 Button {
                     state.browser.addressBarText = ""
+                    openAddressSuggestions()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12.5))
