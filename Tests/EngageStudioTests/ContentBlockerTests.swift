@@ -3,10 +3,10 @@ import XCTest
 
 final class ContentBlockerTests: XCTestCase {
     @MainActor
-    func testRulesJSONIsValidWebKitRuleSchema() throws {
+    func testFallbackRulesJSONIsValidWebKitRuleSchema() throws {
         let data = try XCTUnwrap(ContentBlocker.rulesJSON.data(using: .utf8))
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        XCTAssertGreaterThanOrEqual(rules.count, 80)
+        XCTAssertGreaterThanOrEqual(rules.count, 10)
 
         for (index, rule) in rules.enumerated() {
             let trigger = try XCTUnwrap(rule["trigger"] as? [String: Any], "Rule \(index) missing trigger")
@@ -27,7 +27,8 @@ final class ContentBlockerTests: XCTestCase {
             "https://cdn.propellerads.com/script.js",
             "https://sub.coinhive.com/lib/coinhive.min.js",
             "https://doubleclick.net/pixel",
-            "https://linkvertise.com/123/abc"
+            "https://linkvertise.com/123/abc",
+            "https://hai8g.com/afu.php?zoneid=10497589"
         ]
         for raw in badURLs {
             let url = URL(string: raw)!
@@ -39,12 +40,54 @@ final class ContentBlockerTests: XCTestCase {
             "https://www.reddit.com/r/OpenAI/",
             "https://news.ycombinator.com",
             "https://github.com/apple/swift",
-            "https://en.wikipedia.org/wiki/Swift_(programming_language)"
+            "https://luciferdonghua.in/"
         ]
         for raw in goodURLs {
             let url = URL(string: raw)!
             XCTAssertNil(ThreatGuard.blockedDomainMatch(for: url), "Expected \(raw) to be allowed")
         }
+    }
+
+    func testThreatGuardDomainSetLoaderAndSubdomainWalk() throws {
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test-domains-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        try """
+        # comment line
+        ! adblock comment
+        bad-ad-tracker.example
+        evil-popup.test
+        """.write(to: tempFile, atomically: true, encoding: .utf8)
+
+        let set = ThreatGuard.loadDomainSet(from: [tempFile])
+        XCTAssertEqual(
+            ThreatGuard.blockedDomainMatch(for: URL(string: "https://a.b.bad-ad-tracker.example/x")!, in: set),
+            "bad-ad-tracker.example"
+        )
+        XCTAssertNil(
+            ThreatGuard.blockedDomainMatch(for: URL(string: "https://safe-site.example/")!, in: set)
+        )
+    }
+
+    @MainActor
+    func testAdAcceleratorScriptBundleWrapsContentJSWithoutGlobalChromeLeak() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Resources/AdAccelerator", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("content.js").path) else {
+            throw XCTSkip("Resources/AdAccelerator not present in test working directory.")
+        }
+
+        let built = try XCTUnwrap(
+            ContentBlocker.buildAdAcceleratorScript(
+                from: root,
+                initialConfigJSON: #"{"enabled":true,"cosmetics":true,"videoSettings":{"enabled":true,"speed":4,"preferSkip":true}}"#
+            )
+        )
+        XCTAssertGreaterThan(built.cosmeticCount, 10_000)
+        XCTAssertTrue(built.source.contains("const chrome = {"))
+        XCTAssertTrue(built.source.contains("SiteCompatibility"))
+        XCTAssertTrue(built.source.contains("Please turn off your ad blocker"))
+        XCTAssertFalse(built.source.contains("window.chrome ="))
     }
 
     func testThreatGuardSchemesAndRiskyDownloads() {

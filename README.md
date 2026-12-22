@@ -25,9 +25,18 @@ Existing files are loaded non-destructively (never rewritten on startup unless y
   - `DraftGenerator.swift` — 1-pass / 2-pass humanize pipeline producing `Direct`, `Conversational`, and `Punchy` variants.
   - `HumanityScorer.swift` — Artifact scrubbing (em-dashes, curly quotes, zero-width chars, meta-chatter) and 0–100 human-likeness scoring.
   - `PageScripts.swift` — Built-in DOM extractors (`reddit`, `hackerNews`, `xTwitter`, `linkedIn`, `github`, `genericWeb` + `customSelectors`/`customExtractorJS`) and framework-safe reply-box injector with clipboard fallback.
-  - `ContentBlocker.swift` — Zero-dependency native `WKContentRuleList` (100+ ad, tracker, popunder, cryptominer & cosmetic CSS rules), `ThreatGuard` navigation/scheme/download checks, and lightweight anti-popunder JS guard.
+  - `ContentBlocker.swift` — Integrates the user's own **Ad Accelerator v0.16.3** extension engine natively into `WKWebView` (zero external libraries): unmodified pure-JS modules (`core.js`, `detector.js`, `sites.js`, `video-actions.js`, `site-compat.js`, `element-rules.js`, `element-picker.js`, `adaptive-core.js`, `adaptive-elements.js`, `content.js`) wrapped in a scoped `const chrome` bridge (no `window.chrome` pollution), `cosmetic.json` (13,032 selectors), HaGeZi `ads.txt` + `popups.txt` (83,795 unique domains compiled into `WKContentRuleList` at build time via `Scripts/build_wk_rules.py`), and `ThreatGuard` loading all 253,174 unique domains including `threats.txt` for instant main-frame/popup blocking.
   - `NotificationService.swift` — `UNUserNotificationCenter` completion notifications.
-- `Sources/EngageStudio/ViewModels/` — `@MainActor @Observable` `AppState`, `BrowserTab`, and multi-tab `BrowserController` (Safari UA, fullscreen video, AirPlay, zoom, Find in Page, downloads, Apple Safe Browsing warning, per-site shield allowlist).
+- `Sources/EngageStudio/ViewModels/` — `@MainActor @Observable` `AppState`, `BrowserTab`, and multi-tab `BrowserController` (Safari UA, fullscreen video, AirPlay, zoom, Find in Page, downloads, Apple Safe Browsing warning, per-site shield allowlist, live video ad assist controls).
+
+## Syncing Ad Accelerator Updates
+
+Whenever you publish a newer build in `/Users/itachi/Documents/Github/chrome-extensions/ad-accelerator/outputs/`:
+
+```bash
+./Scripts/sync_ad_accelerator.sh
+./Scripts/build_app.sh release
+```
 - `Sources/EngageStudio/Views/` — `MainWorkspaceView`, `BrowserPaneView`, `StudioSidebarView`, `ComposeView`, `DraftsLibraryView`, `PlatformManagerSheet`, `SettingsSheet`, and shared components.
 
 ## Build, Test, and Run

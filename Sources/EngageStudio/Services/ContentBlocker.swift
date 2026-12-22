@@ -23,11 +23,19 @@ public struct BlockedEvent: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct AdAcceleratorAssets: Sendable {
+    public let version: String
+    public let bundledRoot: URL
+    public let scriptSource: String
+    public let cosmeticCount: Int
+    public let networkRuleCount: Int
+    public let threatDomainSet: Set<String>
+    public let ruleListJSON: String?
+}
+
 public enum ThreatGuard {
-    /// Known ad, popunder, malvertising, tracking, and cryptominer domains blocked at navigation time
-    /// (in addition to WebKit's native WKContentRuleList for subresources).
+    /// Fallback baseline domains used before Ad Accelerator's 253k+ domain lists finish loading (or in unit tests).
     public static let blockedNavigationDomains: [String] = [
-        // Popunder / aggressive ad-redirect / malvertising networks
         "popads.net", "popcash.net", "propellerads.com", "adsterra.com",
         "exoclick.com", "juicyads.com", "hilltopads.net", "trafficjunky.net",
         "trafficstars.com", "clickadu.com", "bidvertiser.com", "revenuehits.com",
@@ -38,13 +46,11 @@ public enum ThreatGuard {
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "adservice.google.com", "taboola.com", "outbrain.com", "mgid.com",
         "revcontent.com", "zergnet.com", "adnxs.com", "criteo.com",
-        // Cryptominers
         "coinhive.com", "coin-hive.com", "crypto-loot.com", "cryptoloot.pro",
         "jsecoin.com", "authedmine.com", "mineralt.io", "webminepool.com",
         "minero.cc", "deepminer.com", "ppoi.org", "monerominer.rocks",
-        // Aggressive click/tracker redirectors
         "adf.ly", "bc.vc", "ouo.io", "sh.st", "shortest.com",
-        "linkvertise.com", "adfly.com"
+        "linkvertise.com", "adfly.com", "hai8g.com"
     ]
 
     public static let safeNavigationSchemes: Set<String> = [
@@ -74,14 +80,25 @@ public enum ThreatGuard {
         }
     }
 
-    public static func blockedDomainMatch(for url: URL) -> String? {
-        guard let host = url.host?.lowercased() else { return nil }
-        for domain in blockedNavigationDomains {
-            if host == domain || host.hasSuffix("." + domain) {
-                return domain
+    /// Walks domain labels right-to-left (`sub.a.example.com` -> `a.example.com` -> `example.com`)
+    /// so lookups against 250k+ HaGeZi domains run in O(label count) microseconds.
+    public static func blockedDomainMatch(for url: URL, in domainSet: Set<String>) -> String? {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        var candidate = host
+        while true {
+            if domainSet.contains(candidate) {
+                return candidate
             }
+            guard let dot = candidate.firstIndex(of: ".") else { break }
+            let next = candidate[candidate.index(after: dot)...]
+            guard next.contains(".") else { break }
+            candidate = String(next)
         }
         return nil
+    }
+
+    public static func blockedDomainMatch(for url: URL) -> String? {
+        blockedDomainMatch(for: url, in: Set(blockedNavigationDomains))
     }
 
     public static func isUnsafeScheme(_ scheme: String) -> Bool {
@@ -93,122 +110,53 @@ public enum ThreatGuard {
         let ext = (filename as NSString).pathExtension.lowercased()
         return riskyDownloadExtensions.contains(ext)
     }
+
+    public static func loadDomainSet(from filterFiles: [URL]) -> Set<String> {
+        var domains = Set<String>(blockedNavigationDomains)
+        domains.reserveCapacity(260_000)
+        for fileURL in filterFiles {
+            guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+            content.enumerateLines { line, _ in
+                var start = line.startIndex
+                while start < line.endIndex && (line[start] == " " || line[start] == "\t") {
+                    start = line.index(after: start)
+                }
+                guard start < line.endIndex else { return }
+                let first = line[start]
+                if first == "#" || first == "!" { return }
+                let trimmed = line[start...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !trimmed.isEmpty && trimmed.contains(".") {
+                    domains.insert(trimmed)
+                }
+            }
+        }
+        return domains
+    }
 }
 
 @MainActor
 public enum ContentBlocker {
-    public static let identifier = "com.local.EngageStudio.ad-tracker-blocker.v2"
-    public static let legacyIdentifier = "com.local.EngageStudio.ad-tracker-blocker"
+    public static let fallbackIdentifier = "com.local.EngageStudio.ad-tracker-blocker.v2"
+    public static let legacyIdentifiers: [String] = [
+        "com.local.EngageStudio.ad-tracker-blocker",
+        "com.local.EngageStudio.ad-tracker-blocker.v2"
+    ]
 
-    // Pure WebKit WKContentRuleList JSON (zero external libraries).
-    // Covers major ad networks, popunder/malvertising domains, analytics/tracking pixels,
-    // cryptominers, plus conservative cosmetic CSS hiding that preserves video playback.
+    /// Lightweight fallback rule list used if bundled Ad Accelerator JSON isn't present (e.g. unit tests).
     public static let rulesJSON = #"""
     [
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?doubleclick\\.net" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?googlesyndication\\.com" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?googleadservices\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adservice\\.google\\." }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?google-analytics\\.com" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?googletagmanager\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?googletagservices\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?amazon-adsystem\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adnxs\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?criteo\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?criteo\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?taboola\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?outbrain\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?pubmatic\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?rubiconproject\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?openx\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?casalemedia\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?media\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?sharethrough\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?teads\\.tv" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?mgid\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?revcontent\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?zergnet\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?advertising\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adroll\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adsrvr\\.org" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adform\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?moatads\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?doubleverify\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?serving-sys\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?smartadserver\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?3lift\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?indexww\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?bidswitch\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?demdex\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?krxd\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?bluekai\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?rlcdn\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?tapad\\.com" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?popads\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?popcash\\.net" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?propellerads\\.com" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?adsterra\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?exoclick\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?juicyads\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?hilltopads\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?trafficjunky\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?trafficstars\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?clickadu\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?bidvertiser\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?revenuehits\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adcash\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?onclickads\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?onclickmax\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?highperformanceformat\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?profitabledisplaynetwork\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?topcreativeformat\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?effectivegatecpm\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?ad-maven\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?admaven\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?pushub\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?exdynsrv\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?realsrv\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?magsrv\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?scorecardresearch\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?hotjar\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?quantserve\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?fullstory\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?clarity\\.ms" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?mixpanel\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?amplitude\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?segment\\.io" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?segment\\.com/v1/" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?chartbeat\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?newrelic\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?nr-data\\.net" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?ads-twitter\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?static\\.ads-twitter\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?snap\\.licdn\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?analytics\\.tiktok\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?connect\\.facebook\\.net/.*/fbevents\\.js" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?facebook\\.com/tr" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?events\\.redditmedia\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?alb\\.reddit\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?pixel\\.reddit\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?branch\\.io" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?appsflyer\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?adjust\\.com" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": "^https?://([^/]+\\.)?coinhive\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?coin-hive\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?crypto-loot\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?cryptoloot\\.pro" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?jsecoin\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?authedmine\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?mineralt\\.io" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?webminepool\\.com" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?minero\\.cc" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?youtube\\.com/pagead/" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?youtube\\.com/api/stats/ads" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?youtube\\.com/ptracking" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": "^https?://([^/]+\\.)?youtube\\.com/youtubei/v1/log_event" }, "action": { "type": "block" } },
+      { "trigger": { "url-filter": "^https?://([^/]+\\.)?hai8g\\.com" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*", "if-domain": ["*youtube.com"] }, "action": { "type": "css-display-none", "selector": "ytd-display-ad-renderer, ytd-promoted-sparkles-web-renderer, ytd-in-feed-ad-layout-renderer, ytd-ad-slot-renderer, ytd-banner-promo-renderer, #masthead-ad, ytd-mealbar-promo-renderer" } },
-      { "trigger": { "url-filter": ".*", "if-domain": ["*reddit.com"] }, "action": { "type": "css-display-none", "selector": "shreddit-ad-post, shreddit-comments-page-ad, shreddit-dynamic-ad-link, .promotedlink" } },
-      { "trigger": { "url-filter": ".*" }, "action": { "type": "css-display-none", "selector": "ins.adsbygoogle, [id^='google_ads_iframe'], .taboola-container, .OUTBRAIN, [data-ad-slot], [aria-label='Advertisement']" } }
+      { "trigger": { "url-filter": ".*", "if-domain": ["*reddit.com"] }, "action": { "type": "css-display-none", "selector": "shreddit-ad-post, shreddit-comments-page-ad, shreddit-dynamic-ad-link, .promotedlink" } }
     ]
     """#
 
@@ -220,8 +168,8 @@ public enum ContentBlocker {
         return arr.count
     }
 
-    /// Lightweight vanilla JS guard injected at document start to prevent aggressive
-    /// non-gesture popunders and tab-closing `beforeunload` trap dialogs.
+    /// Lightweight vanilla JS guard injected at document start to stop unprompted popunders
+    /// and neutralize annoying `onbeforeunload` trap dialogs.
     public static let popupGuardScript = """
     (() => {
       if (window.__engageStudioGuardInstalled) return;
@@ -259,7 +207,6 @@ public enum ContentBlocker {
         return originalOpen ? originalOpen.apply(this, arguments) : null;
       };
 
-      // Neutralize beforeunload scam/trap prompts while keeping normal navigation fluid.
       Object.defineProperty(window, 'onbeforeunload', {
         configurable: true,
         get() { return null; },
@@ -268,13 +215,169 @@ public enum ContentBlocker {
     })();
     """
 
-    public static func loadRuleList() async -> WKContentRuleList? {
+    public static func locateAdAcceleratorDirectory() -> URL? {
+        if let resURL = Bundle.main.resourceURL {
+            let bundled = resURL.appendingPathComponent("AdAccelerator", isDirectory: true)
+            if FileManager.default.fileExists(atPath: bundled.appendingPathComponent("content.js").path) {
+                return bundled
+            }
+        }
+        return nil
+    }
+
+    nonisolated public static func buildAdAcceleratorScript(
+        from rootDir: URL,
+        initialConfigJSON: String
+    ) -> (source: String, cosmeticCount: Int)? {
+        let moduleNames = [
+            "core.js",
+            "detector.js",
+            "sites.js",
+            "video-actions.js",
+            "site-compat.js",
+            "element-rules.js",
+            "element-picker.js",
+            "adaptive-core.js",
+            "adaptive-elements.js"
+        ]
+
+        var modulesSource = ""
+        for name in moduleNames {
+            let url = rootDir.appendingPathComponent(name)
+            guard let js = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            modulesSource += "\n/* --- \(name) --- */\n\(js)\n"
+        }
+
+        let contentURL = rootDir.appendingPathComponent("content.js")
+        guard let contentJS = try? String(contentsOf: contentURL, encoding: .utf8) else { return nil }
+
+        let cosmeticURL = rootDir.appendingPathComponent("filters/cosmetic.json")
+        let rawCosmetic = (try? String(contentsOf: cosmeticURL, encoding: .utf8)) ?? "[]"
+        let cosmeticCount: Int = {
+            guard let data = rawCosmetic.data(using: .utf8),
+                  let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+                return 0
+            }
+            return arr.count
+        }()
+
+        // Wrap unmodified Ad Accelerator modules and content.js inside an isolated closure with a
+        // scoped `const chrome = ...` bridge so we never pollute `window.chrome` on the page.
+        let source = """
+        (() => {
+          if (window.__esAdAccelLoaded) return;
+          window.__esAdAccelLoaded = true;
+
+          let currentConfig = \(initialConfigJSON);
+          const cosmeticSelectors = (window === window.top) ? \(rawCosmetic) : [];
+          const storageListeners = new Set();
+          const messageListeners = new Set();
+
+          const chrome = {
+            runtime: {
+              id: 'engage-studio-ad-accelerator',
+              onMessage: {
+                addListener(fn) { messageListeners.add(fn); },
+                removeListener(fn) { messageListeners.delete(fn); }
+              },
+              async sendMessage(msg) {
+                if (!msg || typeof msg !== 'object') return {};
+                if (msg.type === 'page-config') return currentConfig;
+                if (msg.type === 'cosmetic-rules') return { selectors: cosmeticSelectors };
+                if (msg.type === 'video-report') {
+                  try {
+                    window.webkit?.messageHandlers?.adAccelerator?.postMessage({
+                      type: 'video-report',
+                      text: String(msg.text || ''),
+                      videoFound: !!msg.videoFound,
+                      ad: !!msg.ad,
+                      host: location.hostname || ''
+                    });
+                  } catch (_) {}
+                  return { ok: true };
+                }
+                return {};
+              }
+            },
+            storage: {
+              onChanged: {
+                addListener(fn) { storageListeners.add(fn); },
+                removeListener(fn) { storageListeners.delete(fn); }
+              }
+            }
+          };
+
+          document.addEventListener('__es_aa_cfg', (event) => {
+            try {
+              const next = typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
+              if (next && typeof next === 'object') {
+                currentConfig = next;
+                for (const fn of storageListeners) {
+                  try { fn({ protection: { newValue: next } }, 'local'); } catch (_) {}
+                }
+              }
+            } catch (_) {}
+          });
+
+          \(modulesSource)
+
+          /* --- content.js (unmodified from Ad Accelerator) --- */
+          \(contentJS)
+        })();
+        """
+
+        return (source, cosmeticCount)
+    }
+
+    public static func loadAdAcceleratorAssets(initialConfigJSON: String) async -> AdAcceleratorAssets? {
+        guard let rootDir = locateAdAcceleratorDirectory() else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            let version = (try? String(contentsOf: rootDir.appendingPathComponent("version.txt"), encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.16.3"
+
+            guard let built = buildAdAcceleratorScript(from: rootDir, initialConfigJSON: initialConfigJSON) else {
+                return nil
+            }
+
+            let filtersDir = rootDir.appendingPathComponent("filters", isDirectory: true)
+            let domainSet = ThreatGuard.loadDomainSet(from: [
+                filtersDir.appendingPathComponent("ads.txt"),
+                filtersDir.appendingPathComponent("popups.txt"),
+                filtersDir.appendingPathComponent("threats.txt")
+            ])
+
+            let rulesURL = filtersDir.appendingPathComponent("wk-ads-popups-rules.json")
+            let ruleListJSON = try? String(contentsOf: rulesURL, encoding: .utf8)
+            var netCount = 0
+            if let data = ruleListJSON?.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                netCount = arr.count
+            }
+
+            return AdAcceleratorAssets(
+                version: version,
+                bundledRoot: rootDir,
+                scriptSource: built.source,
+                cosmeticCount: built.cosmeticCount,
+                networkRuleCount: netCount,
+                threatDomainSet: domainSet,
+                ruleListJSON: ruleListJSON
+            )
+        }.value
+    }
+
+    public static func compileRuleList(identifier: String, rulesJSON: String) async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
-        // Clean up legacy rule list if present so old rules don't duplicate.
-        try? await store.removeContentRuleList(forIdentifier: legacyIdentifier)
+        for legacy in legacyIdentifiers where legacy != identifier {
+            try? await store.removeContentRuleList(forIdentifier: legacy)
+        }
         return try? await store.compileContentRuleList(
             forIdentifier: identifier,
             encodedContentRuleList: rulesJSON
         )
+    }
+
+    public static func loadFallbackRuleList() async -> WKContentRuleList? {
+        await compileRuleList(identifier: fallbackIdentifier, rulesJSON: rulesJSON)
     }
 }

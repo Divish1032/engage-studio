@@ -34,6 +34,8 @@ public final class BrowserTab: NSObject, Identifiable {
     public var pageZoom: CGFloat = 1.0
     public var lastNavigationError: String?
     public var isNewTabPage: Bool = true
+    public var adAcceleratorStatus: String = ""
+    public var detectedVideoAd: Bool = false
 
     @ObservationIgnored
     weak var controller: BrowserController?
@@ -42,7 +44,7 @@ public final class BrowserTab: NSObject, Identifiable {
     @ObservationIgnored
     private var attachedRuleListId: String?
     @ObservationIgnored
-    private var attachedGuardScript: WKUserScript?
+    private var scriptsAttached: Bool = false
     @ObservationIgnored
     private var lastGestureTime: Date = .distantPast
 
@@ -56,7 +58,7 @@ public final class BrowserTab: NSObject, Identifiable {
         return "Version/18.0 Safari/605.1.15"
     }()
 
-    public init(id: UUID = UUID(), controller: BrowserController, initialRuleList: WKContentRuleList?, blockerActive: Bool) {
+    public init(id: UUID = UUID(), controller: BrowserController) {
         self.id = id
         self.controller = controller
 
@@ -79,7 +81,7 @@ public final class BrowserTab: NSObject, Identifiable {
         self.webView = view
         super.init()
 
-        let proxy = GuardMessageProxy { [weak self] body in
+        let guardProxy = GuardMessageProxy { [weak self] body in
             guard let self, let controller = self.controller else { return }
             guard let dict = body as? [String: Any] else { return }
             let rawURL = (dict["url"] as? String) ?? ""
@@ -87,12 +89,22 @@ public final class BrowserTab: NSObject, Identifiable {
             let host = URL(string: rawURL)?.host ?? self.currentHost
             controller.recordBlockedEvent(kind: .popup, host: host.isEmpty ? "popup" : host, detail: detail)
         }
-        config.userContentController.add(proxy, name: "engageGuard")
+        config.userContentController.add(guardProxy, name: "engageGuard")
+
+        let adAccelProxy = GuardMessageProxy { [weak self] body in
+            guard let self else { return }
+            guard let dict = body as? [String: Any] else { return }
+            if let text = dict["text"] as? String, !text.isEmpty {
+                self.adAcceleratorStatus = text
+            }
+            self.detectedVideoAd = (dict["ad"] as? Bool) ?? false
+        }
+        config.userContentController.add(adAccelProxy, name: "adAccelerator")
 
         view.navigationDelegate = self
         view.uiDelegate = self
         setupObservers()
-        applyProtection(ruleList: initialRuleList, enabled: blockerActive)
+        applyProtection()
     }
 
     public var currentHost: String {
@@ -108,36 +120,59 @@ public final class BrowserTab: NSObject, Identifiable {
         return "Loading..."
     }
 
-    public func applyProtection(ruleList: WKContentRuleList?, enabled: Bool) {
+    public func applyProtection() {
+        guard let controller else { return }
         let ucc = webView.configuration.userContentController
-        let isHostAllowed = !currentHost.isEmpty && (controller?.isHostAllowlisted(currentHost) ?? false)
-        let shouldProtect = enabled && !isHostAllowed
+        let isHostAllowed = !currentHost.isEmpty && controller.isHostAllowlisted(currentHost)
+        let shouldProtect = controller.contentBlockerActive && !isHostAllowed
 
-        if shouldProtect, let ruleList {
-            if attachedRuleListId != ContentBlocker.identifier {
+        if shouldProtect {
+            if let ruleList = controller.activeRuleList, attachedRuleListId != controller.activeRuleListIdentifier {
+                ucc.removeAllContentRuleLists()
                 ucc.add(ruleList)
-                attachedRuleListId = ContentBlocker.identifier
+                attachedRuleListId = controller.activeRuleListIdentifier
             }
-            if attachedGuardScript == nil {
-                let script = WKUserScript(
+            if !scriptsAttached {
+                let guardScript = WKUserScript(
                     source: ContentBlocker.popupGuardScript,
                     injectionTime: .atDocumentStart,
                     forMainFrameOnly: false
                 )
-                ucc.addUserScript(script)
-                attachedGuardScript = script
+                ucc.addUserScript(guardScript)
+
+                if let adAccelSource = controller.adAcceleratorScriptSource {
+                    let aaScript = WKUserScript(
+                        source: adAccelSource,
+                        injectionTime: .atDocumentEnd,
+                        forMainFrameOnly: false
+                    )
+                    ucc.addUserScript(aaScript)
+                }
+                scriptsAttached = true
             }
+            pushAdAcceleratorConfig(enabled: true)
         } else {
-            if let ruleList, attachedRuleListId != nil {
-                ucc.remove(ruleList)
-                attachedRuleListId = nil
-            }
-            if attachedGuardScript != nil {
-                // Rebuild user scripts without removing message handlers.
-                ucc.removeAllUserScripts()
-                attachedGuardScript = nil
-            }
+            ucc.removeAllContentRuleLists()
+            attachedRuleListId = nil
+            ucc.removeAllUserScripts()
+            scriptsAttached = false
+            pushAdAcceleratorConfig(enabled: false)
         }
+    }
+
+    public func pushAdAcceleratorConfig(enabled: Bool) {
+        guard !isNewTabPage, let controller else { return }
+        let configJSON = controller.adAcceleratorConfigJSON(enabled: enabled)
+        let js = "document.dispatchEvent(new CustomEvent('__es_aa_cfg', { detail: \(encodeJSString(configJSON)) }));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func encodeJSString(_ value: String) -> String {
+        if let data = try? JSONEncoder().encode(value),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return "\"{}\""
     }
 
     public func load(url: URL) {
@@ -148,14 +183,11 @@ public final class BrowserTab: NSObject, Identifiable {
         }
         isNewTabPage = false
         lastNavigationError = nil
+        adAcceleratorStatus = ""
+        detectedVideoAd = false
         addressBarText = url.absoluteString
         currentURLString = url.absoluteString
-        // Re-sync protection against the target host before loading.
-        if let controller {
-            let host = ThreatGuard.normalizedHost(from: url)
-            let allowed = !host.isEmpty && controller.isHostAllowlisted(host)
-            applyProtection(ruleList: controller.activeRuleList, enabled: controller.contentBlockerActive && !allowed)
-        }
+        applyProtection()
         webView.load(URLRequest(url: url))
     }
 
@@ -167,6 +199,8 @@ public final class BrowserTab: NSObject, Identifiable {
         addressBarText = ""
         pageTitle = "New Tab"
         lastNavigationError = nil
+        adAcceleratorStatus = ""
+        detectedVideoAd = false
         isLoading = false
         estimatedProgress = 0
     }
@@ -179,7 +213,9 @@ public final class BrowserTab: NSObject, Identifiable {
 
     public func teardown() {
         observations.removeAll()
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "engageGuard")
+        let ucc = webView.configuration.userContentController
+        ucc.removeScriptMessageHandler(forName: "engageGuard")
+        ucc.removeScriptMessageHandler(forName: "adAccelerator")
         stopMediaAndCleanup()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -266,6 +302,10 @@ extension BrowserTab: WKNavigationDelegate {
         if let url = webView.url, url.absoluteString != "about:blank" {
             currentURLString = url.absoluteString
             addressBarText = url.absoluteString
+            if let controller {
+                let allowed = !currentHost.isEmpty && controller.isHostAllowlisted(currentHost)
+                pushAdAcceleratorConfig(enabled: controller.contentBlockerActive && !allowed)
+            }
             controller?.tabDidFinishLoading(self, url: url)
         }
     }
@@ -309,11 +349,10 @@ extension BrowserTab: WKNavigationDelegate {
             }
         }
 
-        // Check harmful/popunder/ad-redirect blocklist for main frame navigations when protection is active.
         if let controller, controller.contentBlockerActive,
            let targetFrame = navigationAction.targetFrame, targetFrame.isMainFrame {
             let currentPageAllowlisted = !currentHost.isEmpty && controller.isHostAllowlisted(currentHost)
-            if !currentPageAllowlisted, let matched = ThreatGuard.blockedDomainMatch(for: url) {
+            if !currentPageAllowlisted, let matched = controller.blockedDomainMatch(for: url) {
                 let targetAllowlisted = controller.isHostAllowlisted(matched)
                 if !targetAllowlisted {
                     controller.recordBlockedEvent(
@@ -328,7 +367,6 @@ extension BrowserTab: WKNavigationDelegate {
             }
         }
 
-        // Command-clicking a link opens it in a new tab like Safari/Chrome.
         if navigationAction.navigationType == .linkActivated,
            navigationAction.modifierFlags.contains(.command),
            let controller {
@@ -375,24 +413,20 @@ extension BrowserTab: WKUIDelegate {
         guard let url = navigationAction.request.url else { return nil }
         guard let controller else { return nil }
 
-        // Block unsafe schemes immediately.
         if let scheme = url.scheme, ThreatGuard.isUnsafeScheme(scheme) {
             controller.recordBlockedEvent(kind: .scheme, host: scheme, detail: "Blocked popup scheme: \(scheme)://")
             return nil
         }
 
-        // Block known ad/popunder/malvertising popup domains when blocker is active.
         let currentAllowed = !currentHost.isEmpty && controller.isHostAllowlisted(currentHost)
         if controller.contentBlockerActive && !currentAllowed {
-            if let matched = ThreatGuard.blockedDomainMatch(for: url) {
+            if let matched = controller.blockedDomainMatch(for: url) {
                 controller.recordBlockedEvent(kind: .threat, host: matched, detail: "Blocked popup to \(matched)")
                 return nil
             }
-            // If triggered programmatically without a recent user link activation, treat as popup ad.
             let timeSinceGesture = Date().timeIntervalSince(lastGestureTime)
             if navigationAction.navigationType == .other && timeSinceGesture > 1.5 {
                 let host = ThreatGuard.normalizedHost(from: url)
-                // Allow same-domain or OAuth popups in-tab seamlessly.
                 let isSameDomain = !currentHost.isEmpty && (host == currentHost || host.hasSuffix("." + currentHost))
                 if !isSameDomain && !controller.isHostAllowlisted(host) {
                     controller.recordBlockedEvent(kind: .popup, host: host.isEmpty ? "popup" : host, detail: "Blocked script popup: \(host)")
@@ -401,7 +435,6 @@ extension BrowserTab: WKUIDelegate {
             }
         }
 
-        // Legitimate target="_blank" or OAuth popup opens in a clean new tab.
         controller.openInNewTab(url: url, switchToTab: true)
         return nil
     }
@@ -461,15 +494,35 @@ public final class BrowserController: NSObject {
     private static let blockerEnabledKey = "engageStudio.adBlockerEnabled"
     private static let allowlistKey = "engageStudio.adBlockerAllowlist"
     private static let warnDownloadsKey = "engageStudio.warnRiskyDownloads"
+    private static let cosmeticsEnabledKey = "engageStudio.adAccel.cosmeticsEnabled"
+    private static let videoEnabledKey = "engageStudio.adAccel.videoEnabled"
+    private static let videoSpeedKey = "engageStudio.adAccel.videoSpeed"
+    private static let videoPreferSkipKey = "engageStudio.adAccel.videoPreferSkip"
+
+    public static let availableVideoSpeeds = [2, 4, 8, 10, 20]
 
     public var tabs: [BrowserTab] = []
     public var activeTabId: UUID
     public var closedTabURLs: [String] = []
 
+    // Protection & Ad Accelerator state (persisted in UserDefaults so settings.json stays v1.1.0-compatible)
     public var contentBlockerActive: Bool
+    public var cosmeticsEnabled: Bool
+    public var videoAccelEnabled: Bool
+    public var videoAccelSpeed: Int
+    public var videoPreferSkip: Bool
     public var warnRiskyDownloads: Bool
     public var allowlistedHosts: Set<String>
     public var blockedEvents: [BlockedEvent] = []
+
+    // Loaded Ad Accelerator metadata
+    public var adAcceleratorVersion: String = "built-in"
+    public var loadedNetworkRuleCount: Int = ContentBlocker.ruleCount
+    public var loadedThreatDomainCount: Int = ThreatGuard.blockedNavigationDomains.count
+    public var loadedCosmeticCount: Int = 0
+    public var isProtectionReady: Bool = false
+
+    // UI helpers
     public var showFindBar: Bool = false
     public var findQuery: String = ""
     public var focusAddressBarToken: Int = 0
@@ -477,6 +530,13 @@ public final class BrowserController: NSObject {
 
     @ObservationIgnored
     var activeRuleList: WKContentRuleList?
+    @ObservationIgnored
+    var activeRuleListIdentifier: String = ContentBlocker.fallbackIdentifier
+    @ObservationIgnored
+    var adAcceleratorScriptSource: String?
+    @ObservationIgnored
+    private var threatDomainSet: Set<String> = Set(ThreatGuard.blockedNavigationDomains)
+
     @ObservationIgnored
     public var onURLChanged: ((URL) -> Void)?
     @ObservationIgnored
@@ -486,24 +546,21 @@ public final class BrowserController: NSObject {
 
     public override init() {
         let defaults = UserDefaults.standard
-        if defaults.object(forKey: Self.blockerEnabledKey) == nil {
-            self.contentBlockerActive = true
-        } else {
-            self.contentBlockerActive = defaults.bool(forKey: Self.blockerEnabledKey)
-        }
-        if defaults.object(forKey: Self.warnDownloadsKey) == nil {
-            self.warnRiskyDownloads = true
-        } else {
-            self.warnRiskyDownloads = defaults.bool(forKey: Self.warnDownloadsKey)
-        }
+        self.contentBlockerActive = defaults.object(forKey: Self.blockerEnabledKey) == nil ? true : defaults.bool(forKey: Self.blockerEnabledKey)
+        self.cosmeticsEnabled = defaults.object(forKey: Self.cosmeticsEnabledKey) == nil ? true : defaults.bool(forKey: Self.cosmeticsEnabledKey)
+        self.videoAccelEnabled = defaults.object(forKey: Self.videoEnabledKey) == nil ? true : defaults.bool(forKey: Self.videoEnabledKey)
+        let savedSpeed = defaults.integer(forKey: Self.videoSpeedKey)
+        self.videoAccelSpeed = Self.availableVideoSpeeds.contains(savedSpeed) ? savedSpeed : 4
+        self.videoPreferSkip = defaults.object(forKey: Self.videoPreferSkipKey) == nil ? true : defaults.bool(forKey: Self.videoPreferSkipKey)
+        self.warnRiskyDownloads = defaults.object(forKey: Self.warnDownloadsKey) == nil ? true : defaults.bool(forKey: Self.warnDownloadsKey)
         let savedList = defaults.stringArray(forKey: Self.allowlistKey) ?? []
         self.allowlistedHosts = Set(savedList.map { $0.lowercased() })
         self.activeTabId = UUID()
         super.init()
 
-        let firstTab = BrowserTab(id: activeTabId, controller: self, initialRuleList: nil, blockerActive: contentBlockerActive)
+        let firstTab = BrowserTab(id: activeTabId, controller: self)
         self.tabs = [firstTab]
-        installContentBlocker()
+        installAdAcceleratorEngine()
     }
 
     public var activeTab: BrowserTab {
@@ -513,13 +570,12 @@ public final class BrowserController: NSObject {
         if let first = tabs.first {
             return first
         }
-        let fallback = BrowserTab(controller: self, initialRuleList: activeRuleList, blockerActive: contentBlockerActive)
+        let fallback = BrowserTab(controller: self)
         tabs = [fallback]
         activeTabId = fallback.id
         return fallback
     }
 
-    // Convenience passthroughs keeping AppState & ComposeView concise.
     public var webView: WKWebView { activeTab.webView }
     public var currentURLString: String { activeTab.currentURLString }
     public var currentHost: String { activeTab.currentHost }
@@ -537,11 +593,36 @@ public final class BrowserController: NSObject {
         set { activeTab.addressBarText = newValue }
     }
 
+    func adAcceleratorConfigJSON(enabled: Bool) -> String {
+        let payload: [String: Any] = [
+            "enabled": enabled,
+            "cosmetics": enabled && cosmeticsEnabled,
+            "custom": false,
+            "elementRules": [],
+            "adaptiveRules": [],
+            "adaptiveActive": false,
+            "videoSettings": [
+                "enabled": enabled && videoAccelEnabled,
+                "speed": videoAccelSpeed,
+                "preferSkip": videoPreferSkip
+            ]
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload),
+           let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return #"{"enabled":false,"cosmetics":false,"videoSettings":{"enabled":false,"speed":4,"preferSkip":true}}"#
+    }
+
+    func blockedDomainMatch(for url: URL) -> String? {
+        ThreatGuard.blockedDomainMatch(for: url, in: threatDomainSet)
+    }
+
     // MARK: - Tabs
 
     @discardableResult
     public func createNewTab(urlString: String? = nil, switchToTab: Bool = true) -> BrowserTab {
-        let tab = BrowserTab(controller: self, initialRuleList: activeRuleList, blockerActive: contentBlockerActive)
+        let tab = BrowserTab(controller: self)
         tabs.append(tab)
         if switchToTab {
             activeTabId = tab.id
@@ -555,7 +636,7 @@ public final class BrowserController: NSObject {
     }
 
     public func openInNewTab(url: URL, switchToTab: Bool = true) {
-        let tab = BrowserTab(controller: self, initialRuleList: activeRuleList, blockerActive: contentBlockerActive)
+        let tab = BrowserTab(controller: self)
         tabs.append(tab)
         if switchToTab {
             activeTabId = tab.id
@@ -573,14 +654,12 @@ public final class BrowserController: NSObject {
 
     public func selectNextTab() {
         guard tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == activeTabId }) else { return }
-        let next = (idx + 1) % tabs.count
-        selectTab(tabs[next].id)
+        selectTab(tabs[(idx + 1) % tabs.count].id)
     }
 
     public func selectPreviousTab() {
         guard tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == activeTabId }) else { return }
-        let prev = (idx - 1 + tabs.count) % tabs.count
-        selectTab(tabs[prev].id)
+        selectTab(tabs[(idx - 1 + tabs.count) % tabs.count].id)
     }
 
     public func selectTab(at index: Int) {
@@ -607,7 +686,6 @@ public final class BrowserController: NSObject {
             }
         }
         if tabs.count == 1 {
-            // Keep window open with a fresh New Tab rather than killing the app.
             tab.resetToNewTab()
             focusAddressBarToken += 1
             return
@@ -662,15 +740,11 @@ public final class BrowserController: NSObject {
     }
 
     public func goBack() {
-        if activeTab.webView.canGoBack {
-            activeTab.webView.goBack()
-        }
+        if activeTab.webView.canGoBack { activeTab.webView.goBack() }
     }
 
     public func goForward() {
-        if activeTab.webView.canGoForward {
-            activeTab.webView.goForward()
-        }
+        if activeTab.webView.canGoForward { activeTab.webView.goForward() }
     }
 
     public func reload() {
@@ -690,9 +764,7 @@ public final class BrowserController: NSObject {
 
     // MARK: - Find in Page & Zoom
 
-    public func triggerFindBar() {
-        showFindBar = true
-    }
+    public func triggerFindBar() { showFindBar = true }
 
     public func findNext() {
         let query = findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -716,17 +788,58 @@ public final class BrowserController: NSObject {
     public func zoomOut() { activeTab.zoomOut() }
     public func resetZoom() { activeTab.resetZoom() }
 
-    // MARK: - Content Blocker & Threat Guard
+    // MARK: - Ad Accelerator Engine Lifecycle
 
-    private func installContentBlocker() {
+    private func installAdAcceleratorEngine() {
+        let initialConfig = adAcceleratorConfigJSON(enabled: contentBlockerActive)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if let ruleList = await ContentBlocker.loadRuleList() {
-                self.activeRuleList = ruleList
-                for tab in self.tabs {
-                    tab.applyProtection(ruleList: ruleList, enabled: self.contentBlockerActive)
+            if let assets = await ContentBlocker.loadAdAcceleratorAssets(initialConfigJSON: initialConfig) {
+                self.adAcceleratorVersion = assets.version
+                self.adAcceleratorScriptSource = assets.scriptSource
+                self.loadedCosmeticCount = assets.cosmeticCount
+                self.threatDomainSet = assets.threatDomainSet
+                self.loadedThreatDomainCount = assets.threatDomainSet.count
+
+                let ruleId = "com.local.EngageStudio.ad-accelerator.v\(assets.version)"
+                let compiled: WKContentRuleList?
+                if let ruleJSON = assets.ruleListJSON {
+                    compiled = await ContentBlocker.compileRuleList(identifier: ruleId, rulesJSON: ruleJSON)
+                    self.loadedNetworkRuleCount = assets.networkRuleCount
+                } else {
+                    compiled = await ContentBlocker.loadFallbackRuleList()
+                    self.loadedNetworkRuleCount = ContentBlocker.ruleCount
+                }
+
+                if let compiled {
+                    self.activeRuleList = compiled
+                    self.activeRuleListIdentifier = assets.ruleListJSON != nil ? ruleId : ContentBlocker.fallbackIdentifier
+                }
+            } else {
+                if let fallback = await ContentBlocker.loadFallbackRuleList() {
+                    self.activeRuleList = fallback
+                    self.activeRuleListIdentifier = ContentBlocker.fallbackIdentifier
                 }
             }
+
+            self.isProtectionReady = true
+            for tab in self.tabs {
+                tab.applyProtection()
+            }
+            // If the initial tab finished loading before rules/scripts finished compiling, inject JS once immediately.
+            for tab in self.tabs where !tab.isNewTabPage && self.contentBlockerActive {
+                let allowed = !tab.currentHost.isEmpty && self.isHostAllowlisted(tab.currentHost)
+                if !allowed, let source = self.adAcceleratorScriptSource {
+                    _ = try? await tab.webView.evaluateJavaScript(source)
+                }
+            }
+        }
+    }
+
+    private func pushConfigToAllTabs() {
+        for tab in tabs {
+            let allowed = !tab.currentHost.isEmpty && isHostAllowlisted(tab.currentHost)
+            tab.pushAdAcceleratorConfig(enabled: contentBlockerActive && !allowed)
         }
     }
 
@@ -734,7 +847,7 @@ public final class BrowserController: NSObject {
         contentBlockerActive = enabled
         UserDefaults.standard.set(enabled, forKey: Self.blockerEnabledKey)
         for tab in tabs {
-            tab.applyProtection(ruleList: activeRuleList, enabled: enabled)
+            tab.applyProtection()
         }
         if !activeTab.isNewTabPage {
             activeTab.webView.reload()
@@ -743,6 +856,31 @@ public final class BrowserController: NSObject {
 
     public func toggleContentBlocker() {
         setContentBlockerEnabled(!contentBlockerActive)
+    }
+
+    public func setCosmeticsEnabled(_ enabled: Bool) {
+        cosmeticsEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.cosmeticsEnabledKey)
+        pushConfigToAllTabs()
+    }
+
+    public func setVideoAccelEnabled(_ enabled: Bool) {
+        videoAccelEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.videoEnabledKey)
+        pushConfigToAllTabs()
+    }
+
+    public func setVideoAccelSpeed(_ speed: Int) {
+        guard Self.availableVideoSpeeds.contains(speed) else { return }
+        videoAccelSpeed = speed
+        UserDefaults.standard.set(speed, forKey: Self.videoSpeedKey)
+        pushConfigToAllTabs()
+    }
+
+    public func setVideoPreferSkip(_ preferSkip: Bool) {
+        videoPreferSkip = preferSkip
+        UserDefaults.standard.set(preferSkip, forKey: Self.videoPreferSkipKey)
+        pushConfigToAllTabs()
     }
 
     public func setWarnRiskyDownloads(_ warn: Bool) {
@@ -764,7 +902,7 @@ public final class BrowserController: NSObject {
         }
         UserDefaults.standard.set(Array(allowlistedHosts).sorted(), forKey: Self.allowlistKey)
         for tab in tabs {
-            tab.applyProtection(ruleList: activeRuleList, enabled: contentBlockerActive)
+            tab.applyProtection()
         }
         if !activeTab.isNewTabPage && activeTab.currentHost == cleaned {
             activeTab.webView.reload()
@@ -791,9 +929,7 @@ public final class BrowserController: NSObject {
         }
     }
 
-    func tabDidUpdateTitle(_ tab: BrowserTab) {
-        // Observed directly via @Observable on BrowserTab.
-    }
+    func tabDidUpdateTitle(_ tab: BrowserTab) {}
 
     func tabDidFinishLoading(_ tab: BrowserTab, url: URL) {
         if tab.id == activeTabId {

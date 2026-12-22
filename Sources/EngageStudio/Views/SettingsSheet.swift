@@ -132,11 +132,33 @@ struct SettingsSheet: View {
                     Toggle("Auto-Scrub AI Artifacts (em-dashes, curly quotes, meta chatter)", isOn: $draftSettings.autoScrubArtifacts)
                 }
 
-                Section("Browsing & Built-In Protection") {
-                    Toggle("Ad, Tracker, Popup & Cryptominer Blocker (\(ContentBlocker.ruleCount) native rules)", isOn: Binding(
+                Section("Browsing & Ad Accelerator (v\(state.browser.adAcceleratorVersion))") {
+                    Toggle("Enable Ad Accelerator Protection (\(state.browser.loadedNetworkRuleCount.formatted()) rules · \(state.browser.loadedThreatDomainCount.formatted()) threat domains)", isOn: Binding(
                         get: { state.browser.contentBlockerActive },
                         set: { state.browser.setContentBlockerEnabled($0) }
                     ))
+                    Toggle("Cosmetic Filtering & Site Compatibility (\(state.browser.loadedCosmeticCount.formatted()) selectors)", isOn: Binding(
+                        get: { state.browser.cosmeticsEnabled },
+                        set: { state.browser.setCosmeticsEnabled($0) }
+                    ))
+                    Toggle("Video Ad Assist (Skip / Speed Up)", isOn: Binding(
+                        get: { state.browser.videoAccelEnabled },
+                        set: { state.browser.setVideoAccelEnabled($0) }
+                    ))
+                    if state.browser.videoAccelEnabled {
+                        Picker("Video Ad Speed", selection: Binding(
+                            get: { state.browser.videoAccelSpeed },
+                            set: { state.browser.setVideoAccelSpeed($0) }
+                        )) {
+                            ForEach(BrowserController.availableVideoSpeeds, id: \.self) { speed in
+                                Text("\(speed)×").tag(speed)
+                            }
+                        }
+                        Toggle("Prefer Skip Button Before Speeding Up", isOn: Binding(
+                            get: { state.browser.videoPreferSkip },
+                            set: { state.browser.setVideoPreferSkip($0) }
+                        ))
+                    }
                     Toggle("Warn Before Downloading Risky Files (.dmg, .pkg, .exe, scripts)", isOn: Binding(
                         get: { state.browser.warnRiskyDownloads },
                         set: { state.browser.setWarnRiskyDownloads($0) }

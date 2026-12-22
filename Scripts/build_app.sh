@@ -45,6 +45,15 @@ cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 cp "$ICON_ICNS" "$RES_DIR/AppIcon.icns"
 chmod +x "$MACOS_DIR/$EXEC_NAME"
 
+# Bundle Ad Accelerator engine & compile its WebKit content rule list JSON
+if [[ -d "$ROOT_DIR/Resources/AdAccelerator" ]]; then
+  echo "==> Bundling Ad Accelerator assets & compiling WebKit rule list JSON..."
+  cp -R "$ROOT_DIR/Resources/AdAccelerator" "$RES_DIR/AdAccelerator"
+  python3 "$ROOT_DIR/Scripts/build_wk_rules.py" \
+    "$RES_DIR/AdAccelerator/filters" \
+    "$RES_DIR/AdAccelerator/filters/wk-ads-popups-rules.json"
+fi
+
 echo "==> Ad-hoc codesigning $APP_BUNDLE..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"

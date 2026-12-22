@@ -424,9 +424,14 @@ struct BrowserPaneView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Built-in Shield", systemImage: activeForSite ? "shield.checkered" : "shield.slash")
-                    .font(.headline)
-                    .foregroundStyle(activeForSite ? .green : .secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Label("Ad Accelerator", systemImage: activeForSite ? "shield.checkered" : "shield.slash")
+                        .font(.headline)
+                        .foregroundStyle(activeForSite ? .green : .secondary)
+                    Text("v\(state.browser.adAcceleratorVersion) · native WebKit engine")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
                 Spacer()
                 Toggle("", isOn: Binding(
                     get: { state.browser.contentBlockerActive },
@@ -438,12 +443,68 @@ struct BrowserPaneView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(ContentBlocker.ruleCount) native WebKit ad, tracker, miner & cosmetic rules")
+                Text("\(state.browser.loadedNetworkRuleCount.formatted()) network rules · \(state.browser.loadedThreatDomainCount.formatted()) threat/popup domains")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if state.browser.loadedCosmeticCount > 0 {
+                    Text("\(state.browser.loadedCosmeticCount.formatted()) cosmetic selectors + site compatibility")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Label("Apple Safe Browsing warning: On", systemImage: "checkmark.shield.fill")
                     .font(.caption2)
                     .foregroundStyle(.green)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 7) {
+                Toggle("Cosmetic & Anti-Adblock Compatibility", isOn: Binding(
+                    get: { state.browser.cosmeticsEnabled },
+                    set: { state.browser.setCosmeticsEnabled($0) }
+                ))
+                .font(.caption)
+                .controlSize(.small)
+
+                Toggle("Video Ad Assist (Skip / Speed Up)", isOn: Binding(
+                    get: { state.browser.videoAccelEnabled },
+                    set: { state.browser.setVideoAccelEnabled($0) }
+                ))
+                .font(.caption)
+                .controlSize(.small)
+
+                if state.browser.videoAccelEnabled {
+                    HStack(spacing: 8) {
+                        Text("Speed")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Picker("Speed", selection: Binding(
+                            get: { state.browser.videoAccelSpeed },
+                            set: { state.browser.setVideoAccelSpeed($0) }
+                        )) {
+                            ForEach(BrowserController.availableVideoSpeeds, id: \.self) { speed in
+                                Text("\(speed)×").tag(speed)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                    }
+
+                    Toggle("Prefer skip button before speeding up", isOn: Binding(
+                        get: { state.browser.videoPreferSkip },
+                        set: { state.browser.setVideoPreferSkip($0) }
+                    ))
+                    .font(.caption2)
+                    .controlSize(.mini)
+                }
+
+                if !state.browser.activeTab.adAcceleratorStatus.isEmpty {
+                    Text(state.browser.activeTab.adAcceleratorStatus)
+                        .font(.caption2)
+                        .foregroundStyle(state.browser.activeTab.detectedVideoAd ? .orange : .secondary)
+                        .lineLimit(2)
+                }
             }
 
             if !host.isEmpty {
@@ -512,7 +573,7 @@ struct BrowserPaneView: View {
             }
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 325)
     }
 
     // MARK: - Find in Page Bar
@@ -665,7 +726,7 @@ struct BrowserPaneView: View {
                 HStack(spacing: 14) {
                     Label(
                         state.browser.contentBlockerActive
-                            ? "\(ContentBlocker.ruleCount) ad & threat rules active"
+                            ? "Ad Accelerator v\(state.browser.adAcceleratorVersion) · \(state.browser.loadedNetworkRuleCount.formatted()) rules"
                             : "Blocker paused",
                         systemImage: state.browser.contentBlockerActive ? "shield.checkered" : "shield.slash"
                     )
