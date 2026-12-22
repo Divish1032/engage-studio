@@ -33,18 +33,12 @@ struct WebViewContainer: NSViewRepresentable {
 
 struct BrowserPaneView: View {
     @Bindable var state: AppState
-    @FocusState private var isAddressBarFocused: Bool
     @FocusState private var isFindFieldFocused: Bool
-    @State private var showShieldPopover = false
     @State private var newTabQuery = ""
 
     var body: some View {
         VStack(spacing: 0) {
             tabStrip
-            Divider()
-            platformStrip
-            Divider()
-            navigationBar
             progressBar
             Divider()
 
@@ -111,9 +105,6 @@ struct BrowserPaneView: View {
             }
             .animation(.easeOut(duration: 0.16), value: state.browser.showFindBar)
         }
-        .onChange(of: state.browser.focusAddressBarToken) { _, _ in
-            isAddressBarFocused = true
-        }
         .onChange(of: state.browser.showFindBar) { _, isVisible in
             if isVisible {
                 isFindFieldFocused = true
@@ -121,7 +112,7 @@ struct BrowserPaneView: View {
         }
     }
 
-    // MARK: - Tab Strip
+    // MARK: - Compact Tab Strip (Row 2)
 
     private var tabStrip: some View {
         HStack(spacing: 4) {
@@ -131,23 +122,23 @@ struct BrowserPaneView: View {
                         tabChip(tab)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 3)
             }
 
             Button {
                 state.browser.createNewTab(switchToTab: true)
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 26, height: 24)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 24, height: 22)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help("New Tab (⌘T)")
         }
         .padding(.horizontal, 8)
-        .frame(height: 34)
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.7))
+        .frame(height: 30)
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.75))
     }
 
     private func tabChip(_ tab: BrowserTab) -> some View {
@@ -168,7 +159,7 @@ struct BrowserPaneView: View {
                 .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? .primary : .secondary)
                 .lineLimit(1)
-                .frame(minWidth: 50, maxWidth: 170, alignment: .leading)
+                .frame(minWidth: 50, maxWidth: 185, alignment: .leading)
 
             Button {
                 state.browser.closeTab(tab.id)
@@ -176,23 +167,22 @@ struct BrowserPaneView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 15, height: 15)
+                    .frame(width: 14, height: 14)
                     .background(Circle().fill(Color.primary.opacity(isActive ? 0.08 : 0.04)))
             }
             .buttonStyle(.plain)
             .help("Close Tab (⌘W)")
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isActive ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(0.03))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(isActive ? Color.primary.opacity(0.14) : Color.primary.opacity(0.05), lineWidth: 0.75)
         )
-        .shadow(color: isActive ? .black.opacity(0.06) : .clear, radius: 2, y: 1)
         .contentShape(Rectangle())
         .onTapGesture {
             state.browser.selectTab(tab.id)
@@ -226,354 +216,6 @@ struct BrowserPaneView: View {
             }
         }
         return "globe"
-    }
-
-    // MARK: - Platform Quick Bar
-
-    private var platformStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(state.enabledPlatforms) { platform in
-                    let isSelected = !state.browser.activeTab.isNewTabPage && state.selectedPlatformId == platform.id
-                    let accent = Color(hex: platform.accentHex)
-                    Button {
-                        if NSEvent.modifierFlags.contains(.command) {
-                            state.openPlatformInNewTab(platform)
-                        } else {
-                            state.selectPlatform(platform)
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: platform.symbolName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isSelected ? .white : accent)
-                            Text(platform.name)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? .white : .primary)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? accent : Color.primary.opacity(0.05))
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(isSelected ? accent.opacity(0.8) : Color.primary.opacity(0.08), lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open \(platform.name) (⌘-click for new tab)")
-                    .contextMenu {
-                        Button("Open in Current Tab") { state.selectPlatform(platform) }
-                        Button("Open in New Tab") { state.openPlatformInNewTab(platform) }
-                    }
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    // MARK: - Navigation Bar
-
-    private var navigationBar: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 2) {
-                Button {
-                    state.browser.goBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 24, height: 24)
-                }
-                .disabled(!state.browser.canGoBack)
-                .help("Back (⌘[)")
-
-                Button {
-                    state.browser.goForward()
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .frame(width: 24, height: 24)
-                }
-                .disabled(!state.browser.canGoForward)
-                .help("Forward (⌘])")
-
-                Button {
-                    if state.browser.isLoading {
-                        state.browser.stopLoading()
-                    } else {
-                        state.browser.reload()
-                    }
-                } label: {
-                    Image(systemName: state.browser.isLoading ? "xmark" : "arrow.clockwise")
-                        .frame(width: 24, height: 24)
-                }
-                .disabled(state.browser.activeTab.isNewTabPage)
-                .help(state.browser.isLoading ? "Stop" : "Reload (⌘R)")
-            }
-            .buttonStyle(.borderless)
-
-            HStack(spacing: 6) {
-                Image(systemName: state.browser.currentURLString.hasPrefix("https://") ? "lock.fill" : "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(state.browser.currentURLString.hasPrefix("https://") ? .green : .secondary)
-
-                TextField(
-                    "Enter URL or search the web...",
-                    text: Binding(
-                        get: { state.browser.addressBarText },
-                        set: { state.browser.addressBarText = $0 }
-                    )
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .focused($isAddressBarFocused)
-                .onSubmit {
-                    state.browser.load(urlString: state.browser.addressBarText)
-                    isAddressBarFocused = false
-                }
-
-                if !state.browser.addressBarText.isEmpty && isAddressBarFocused {
-                    Button {
-                        state.browser.addressBarText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if abs(state.browser.activeTab.pageZoom - 1.0) > 0.01 {
-                    Button {
-                        state.browser.resetZoom()
-                    } label: {
-                        Text("\(Int((state.browser.activeTab.pageZoom * 100).rounded()))%")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.08), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Reset zoom (⌘0)")
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(isAddressBarFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.10), lineWidth: 1)
-            )
-
-            // Built-in Ad, Popup & Threat Shield
-            Button {
-                showShieldPopover.toggle()
-            } label: {
-                HStack(spacing: 3) {
-                    let hostAllowed = !state.browser.currentHost.isEmpty && state.browser.isHostAllowlisted(state.browser.currentHost)
-                    let shieldOn = state.browser.contentBlockerActive && !hostAllowed
-                    Image(systemName: shieldOn ? "shield.checkered" : "shield.slash")
-                        .foregroundStyle(shieldOn ? .green : (hostAllowed ? .orange : .secondary))
-                    if !state.browser.blockedEvents.isEmpty {
-                        Text("\(state.browser.blockedEvents.count)")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(.green)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 24)
-            }
-            .buttonStyle(.borderless)
-            .help("Built-in Ad, Popup & Threat Blocker")
-            .popover(isPresented: $showShieldPopover, arrowEdge: .bottom) {
-                shieldPopoverView
-            }
-
-            Button {
-                Task { await state.extractActivePageContext() }
-            } label: {
-                HStack(spacing: 4) {
-                    if state.isExtractingContext {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Image(systemName: "text.viewfinder")
-                    }
-                    Text("Extract")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(state.browser.activeTab.isNewTabPage)
-            .help("Extract thread/post context from the active page (⌘⇧E)")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var shieldPopoverView: some View {
-        let host = state.browser.currentHost
-        let hostAllowlisted = !host.isEmpty && state.browser.isHostAllowlisted(host)
-        let activeForSite = state.browser.contentBlockerActive && !hostAllowlisted
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Label("Ad Accelerator", systemImage: activeForSite ? "shield.checkered" : "shield.slash")
-                        .font(.headline)
-                        .foregroundStyle(activeForSite ? .green : .secondary)
-                    Text("v\(state.browser.adAcceleratorVersion) · native WebKit engine")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { state.browser.contentBlockerActive },
-                    set: { state.browser.setContentBlockerEnabled($0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(state.browser.loadedNetworkRuleCount.formatted()) network rules · \(state.browser.loadedThreatDomainCount.formatted()) threat/popup domains")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if state.browser.loadedCosmeticCount > 0 {
-                    Text("\(state.browser.loadedCosmeticCount.formatted()) cosmetic selectors + site compatibility")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Label("Apple Safe Browsing warning: On", systemImage: "checkmark.shield.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.green)
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 7) {
-                Toggle("Cosmetic & Anti-Adblock Compatibility", isOn: Binding(
-                    get: { state.browser.cosmeticsEnabled },
-                    set: { state.browser.setCosmeticsEnabled($0) }
-                ))
-                .font(.caption)
-                .controlSize(.small)
-
-                Toggle("Video Ad Assist (Skip / Speed Up)", isOn: Binding(
-                    get: { state.browser.videoAccelEnabled },
-                    set: { state.browser.setVideoAccelEnabled($0) }
-                ))
-                .font(.caption)
-                .controlSize(.small)
-
-                if state.browser.videoAccelEnabled {
-                    HStack(spacing: 8) {
-                        Text("Speed")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Picker("Speed", selection: Binding(
-                            get: { state.browser.videoAccelSpeed },
-                            set: { state.browser.setVideoAccelSpeed($0) }
-                        )) {
-                            ForEach(BrowserController.availableVideoSpeeds, id: \.self) { speed in
-                                Text("\(speed)×").tag(speed)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.mini)
-                    }
-
-                    Toggle("Prefer skip button before speeding up", isOn: Binding(
-                        get: { state.browser.videoPreferSkip },
-                        set: { state.browser.setVideoPreferSkip($0) }
-                    ))
-                    .font(.caption2)
-                    .controlSize(.mini)
-                }
-
-                if !state.browser.activeTab.adAcceleratorStatus.isEmpty {
-                    Text(state.browser.activeTab.adAcceleratorStatus)
-                        .font(.caption2)
-                        .foregroundStyle(state.browser.activeTab.detectedVideoAd ? .orange : .secondary)
-                        .lineLimit(2)
-                }
-            }
-
-            if !host.isEmpty {
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(host)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                        Text(hostAllowlisted ? "Protection paused for this site" : "Protected on this site")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(hostAllowlisted ? "Re-enable" : "Pause") {
-                        state.browser.toggleAllowlist(for: host)
-                    }
-                    .controlSize(.small)
-                }
-            }
-
-            Divider()
-
-            HStack {
-                Text("Popups & Threats Stopped")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                Text("\(state.browser.blockedEvents.count)")
-                    .font(.caption.monospacedDigit().weight(.bold))
-                    .foregroundStyle(state.browser.blockedEvents.isEmpty ? Color.secondary : Color.green)
-                if !state.browser.blockedEvents.isEmpty {
-                    Button("Clear") {
-                        state.browser.clearBlockedLog()
-                    }
-                    .buttonStyle(.link)
-                    .font(.caption2)
-                }
-            }
-
-            if state.browser.blockedEvents.isEmpty {
-                Text("No popups, unsafe schemes, or harmful redirects intercepted yet this session.")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(state.browser.blockedEvents.prefix(12)) { event in
-                            HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: event.kind == .popup ? "rectangle.badge.xmark" : "exclamationmark.shield.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("\(event.kind.rawValue) · \(event.host)")
-                                        .font(.caption2.weight(.semibold))
-                                        .lineLimit(1)
-                                    Text(event.detail)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-                }
-                .frame(maxHeight: 150)
-            }
-        }
-        .padding(14)
-        .frame(width: 325)
     }
 
     // MARK: - Find in Page Bar
@@ -762,5 +404,168 @@ struct BrowserPaneView: View {
             }
         }
         .frame(height: 2)
+    }
+}
+
+struct AdAcceleratorPopoverView: View {
+    @Bindable var state: AppState
+
+    var body: some View {
+        let host = state.browser.currentHost
+        let hostAllowlisted = !host.isEmpty && state.browser.isHostAllowlisted(host)
+        let activeForSite = state.browser.contentBlockerActive && !hostAllowlisted
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Label("Ad Accelerator", systemImage: activeForSite ? "shield.checkered" : "shield.slash")
+                        .font(.headline)
+                        .foregroundStyle(activeForSite ? .green : .secondary)
+                    Text("v\(state.browser.adAcceleratorVersion) · native WebKit engine")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { state.browser.contentBlockerActive },
+                    set: { state.browser.setContentBlockerEnabled($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .labelsHidden()
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(state.browser.loadedNetworkRuleCount.formatted()) network rules · \(state.browser.loadedThreatDomainCount.formatted()) threat/popup domains")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if state.browser.loadedCosmeticCount > 0 {
+                    Text("\(state.browser.loadedCosmeticCount.formatted()) cosmetic selectors + site compatibility")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Label("Apple Safe Browsing warning: On", systemImage: "checkmark.shield.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 7) {
+                Toggle("Cosmetic & Anti-Adblock Compatibility", isOn: Binding(
+                    get: { state.browser.cosmeticsEnabled },
+                    set: { state.browser.setCosmeticsEnabled($0) }
+                ))
+                .font(.caption)
+                .controlSize(.small)
+
+                Toggle("Video Ad Assist (Skip / Speed Up)", isOn: Binding(
+                    get: { state.browser.videoAccelEnabled },
+                    set: { state.browser.setVideoAccelEnabled($0) }
+                ))
+                .font(.caption)
+                .controlSize(.small)
+
+                if state.browser.videoAccelEnabled {
+                    HStack(spacing: 8) {
+                        Text("Speed")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Picker("Speed", selection: Binding(
+                            get: { state.browser.videoAccelSpeed },
+                            set: { state.browser.setVideoAccelSpeed($0) }
+                        )) {
+                            ForEach(BrowserController.availableVideoSpeeds, id: \.self) { speed in
+                                Text("\(speed)×").tag(speed)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                    }
+
+                    Toggle("Prefer skip button before speeding up", isOn: Binding(
+                        get: { state.browser.videoPreferSkip },
+                        set: { state.browser.setVideoPreferSkip($0) }
+                    ))
+                    .font(.caption2)
+                    .controlSize(.mini)
+                }
+
+                if !state.browser.activeTab.adAcceleratorStatus.isEmpty {
+                    Text(state.browser.activeTab.adAcceleratorStatus)
+                        .font(.caption2)
+                        .foregroundStyle(state.browser.activeTab.detectedVideoAd ? .orange : .secondary)
+                        .lineLimit(2)
+                }
+            }
+
+            if !host.isEmpty {
+                Divider()
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(host)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Text(hostAllowlisted ? "Protection paused for this site" : "Protected on this site")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(hostAllowlisted ? "Re-enable" : "Pause") {
+                        state.browser.toggleAllowlist(for: host)
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Text("Popups & Threats Stopped")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text("\(state.browser.blockedEvents.count)")
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(state.browser.blockedEvents.isEmpty ? Color.secondary : Color.green)
+                if !state.browser.blockedEvents.isEmpty {
+                    Button("Clear") {
+                        state.browser.clearBlockedLog()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                }
+            }
+
+            if state.browser.blockedEvents.isEmpty {
+                Text("No popups, unsafe schemes, or harmful redirects intercepted yet this session.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(state.browser.blockedEvents.prefix(12)) { event in
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: event.kind == .popup ? "rectangle.badge.xmark" : "exclamationmark.shield.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(event.kind.rawValue) · \(event.host)")
+                                        .font(.caption2.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text(event.detail)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 150)
+            }
+        }
+        .padding(14)
+        .frame(width: 325)
     }
 }

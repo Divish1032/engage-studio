@@ -2,6 +2,8 @@ import SwiftUI
 
 public struct MainWorkspaceView: View {
     @Bindable var state: AppState
+    @FocusState private var isAddressBarFocused: Bool
+    @State private var showShieldPopover = false
 
     public init(state: AppState) {
         self.state = state
@@ -36,33 +38,70 @@ public struct MainWorkspaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: state.toast)
+        .onChange(of: state.browser.focusAddressBarToken) { _, _ in
+            isAddressBarFocused = true
+        }
+        .navigationTitle("")
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                HStack(spacing: 6) {
-                    Image(systemName: state.activePlatform.symbolName)
-                        .foregroundStyle(Color(hex: state.activePlatform.accentHex))
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(state.browser.pageTitle.isEmpty ? "Engage Studio" : state.browser.pageTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .frame(maxWidth: 280, alignment: .leading)
+                Button {
+                    state.browser.goBack()
+                } label: {
+                    Image(systemName: "chevron.left")
                 }
+                .disabled(!state.browser.canGoBack)
+                .help("Back (⌘[)")
+
+                Button {
+                    state.browser.goForward()
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .disabled(!state.browser.canGoForward)
+                .help("Forward (⌘])")
+
+                Button {
+                    if state.browser.isLoading {
+                        state.browser.stopLoading()
+                    } else {
+                        state.browser.reload()
+                    }
+                } label: {
+                    Image(systemName: state.browser.isLoading ? "xmark" : "arrow.clockwise")
+                }
+                .disabled(state.browser.activeTab.isNewTabPage)
+                .help(state.browser.isLoading ? "Stop" : "Reload (⌘R)")
+
+                platformMenuButton
+            }
+
+            ToolbarItem(placement: .principal) {
+                addressBar
+                    .frame(minWidth: 260, idealWidth: 520, maxWidth: 780)
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
+                shieldButton
+
+                Button {
+                    Task { await state.extractActivePageContext() }
+                } label: {
+                    if state.isExtractingContext {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Extract", systemImage: "text.viewfinder")
+                    }
+                }
+                .disabled(state.browser.activeTab.isNewTabPage)
+                .help("Extract thread/post context from the active page (⌘⇧E)")
+
                 Button {
                     state.browser.createNewTab(switchToTab: true)
                 } label: {
-                    Label("New Tab", systemImage: "plus.square")
+                    Label("New Tab", systemImage: "plus")
                 }
                 .help("New Tab (⌘T)")
-
-                Button {
-                    state.showPlatformManagerSheet = true
-                } label: {
-                    Label("Platforms", systemImage: "square.stack.3d.up")
-                }
-                .help("Manage platforms, selectors, and guidelines")
 
                 Button {
                     state.showSettingsSheet = true
@@ -86,6 +125,132 @@ public struct MainWorkspaceView: View {
         }
         .sheet(isPresented: $state.showPlatformManagerSheet) {
             PlatformManagerSheet(state: state)
+        }
+    }
+
+    private var platformMenuButton: some View {
+        Menu {
+            ForEach(state.enabledPlatforms) { platform in
+                let isCurrent = !state.browser.activeTab.isNewTabPage && state.selectedPlatformId == platform.id
+                Button {
+                    state.selectPlatform(platform)
+                } label: {
+                    Label(
+                        isCurrent ? "\(platform.name) (Active)" : platform.name,
+                        systemImage: isCurrent ? "checkmark.circle.fill" : platform.symbolName
+                    )
+                }
+            }
+
+            Divider()
+
+            Menu("Open in New Tab") {
+                ForEach(state.enabledPlatforms) { platform in
+                    Button {
+                        state.openPlatformInNewTab(platform)
+                    } label: {
+                        Label(platform.name, systemImage: platform.symbolName)
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                state.showPlatformManagerSheet = true
+            } label: {
+                Label("Manage Platforms...", systemImage: "square.stack.3d.up")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: state.activePlatform.symbolName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(hex: state.activePlatform.accentHex))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .menuIndicator(.hidden)
+        .help("Switch Platform (\(state.activePlatform.name))")
+    }
+
+    private var addressBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: state.browser.currentURLString.hasPrefix("https://") ? "lock.fill" : "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(state.browser.currentURLString.hasPrefix("https://") ? .green : .secondary)
+
+            TextField(
+                "Enter URL or search...",
+                text: Binding(
+                    get: { state.browser.addressBarText },
+                    set: { state.browser.addressBarText = $0 }
+                )
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12.5))
+            .focused($isAddressBarFocused)
+            .onSubmit {
+                state.browser.load(urlString: state.browser.addressBarText)
+                isAddressBarFocused = false
+            }
+
+            if !state.browser.addressBarText.isEmpty && isAddressBarFocused {
+                Button {
+                    state.browser.addressBarText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if abs(state.browser.activeTab.pageZoom - 1.0) > 0.01 {
+                Button {
+                    state.browser.resetZoom()
+                } label: {
+                    Text("\(Int((state.browser.activeTab.pageZoom * 100).rounded()))%")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Reset zoom (⌘0)")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.9), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(isAddressBarFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private var shieldButton: some View {
+        let hostAllowed = !state.browser.currentHost.isEmpty && state.browser.isHostAllowlisted(state.browser.currentHost)
+        let shieldOn = state.browser.contentBlockerActive && !hostAllowed
+
+        return Button {
+            showShieldPopover.toggle()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: shieldOn ? "shield.checkered" : "shield.slash")
+                    .foregroundStyle(shieldOn ? Color.green : (hostAllowed ? Color.orange : Color.secondary))
+                if !state.browser.blockedEvents.isEmpty {
+                    Text("\(state.browser.blockedEvents.count)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+        .help("Ad Accelerator v\(state.browser.adAcceleratorVersion) & Threat Shield")
+        .popover(isPresented: $showShieldPopover, arrowEdge: .bottom) {
+            AdAcceleratorPopoverView(state: state)
         }
     }
 }

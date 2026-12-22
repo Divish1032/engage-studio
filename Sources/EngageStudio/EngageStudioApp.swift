@@ -22,6 +22,7 @@ struct EngageStudioApp: App {
             MainWorkspaceView(state: state)
                 .frame(minWidth: 900, minHeight: 600)
         }
+        .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .defaultSize(width: 1360, height: 860)
         .commands {
             CommandGroup(replacing: .appSettings) {
