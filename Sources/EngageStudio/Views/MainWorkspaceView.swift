@@ -51,6 +51,13 @@ public struct MainWorkspaceView: View {
 
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
+                    state.browser.createNewTab(switchToTab: true)
+                } label: {
+                    Label("New Tab", systemImage: "plus.square")
+                }
+                .help("New Tab (⌘T)")
+
+                Button {
                     state.showPlatformManagerSheet = true
                 } label: {
                     Label("Platforms", systemImage: "square.stack.3d.up")
@@ -71,7 +78,7 @@ public struct MainWorkspaceView: View {
                 } label: {
                     Label("Studio", systemImage: "sidebar.right")
                 }
-                .help("Toggle Studio Sidebar")
+                .help("Toggle Studio Sidebar for full-width browsing (⌘⇧I)")
             }
         }
         .sheet(isPresented: $state.showSettingsSheet) {

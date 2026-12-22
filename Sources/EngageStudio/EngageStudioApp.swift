@@ -20,9 +20,9 @@ struct EngageStudioApp: App {
     var body: some Scene {
         WindowGroup("Engage Studio") {
             MainWorkspaceView(state: state)
-                .frame(minWidth: 960, minHeight: 620)
+                .frame(minWidth: 900, minHeight: 600)
         }
-        .defaultSize(width: 1320, height: 840)
+        .defaultSize(width: 1360, height: 860)
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings...") {
@@ -31,16 +31,93 @@ struct EngageStudioApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
 
-            CommandMenu("Studio") {
-                Button("Extract Page Context") {
-                    Task { await state.extractActivePageContext() }
+            CommandGroup(replacing: .newItem) {
+                Button("New Tab") {
+                    state.browser.createNewTab(switchToTab: true)
                 }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .keyboardShortcut("t", modifiers: .command)
+
+                Button("Reopen Closed Tab") {
+                    state.browser.reopenClosedTab()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Close Tab") {
+                    state.browser.closeTab(state.browser.activeTabId)
+                }
+                .keyboardShortcut("w", modifiers: .command)
+            }
+
+            CommandMenu("Browser") {
+                Button("Focus Address Bar") {
+                    state.browser.focusAddressBarToken += 1
+                }
+                .keyboardShortcut("l", modifiers: .command)
 
                 Button("Reload Page") {
                     state.browser.reload()
                 }
                 .keyboardShortcut("r", modifiers: .command)
+
+                Button("Back") {
+                    state.browser.goBack()
+                }
+                .keyboardShortcut("[", modifiers: .command)
+
+                Button("Forward") {
+                    state.browser.goForward()
+                }
+                .keyboardShortcut("]", modifiers: .command)
+
+                Divider()
+
+                Button("Find in Page...") {
+                    state.browser.triggerFindBar()
+                }
+                .keyboardShortcut("f", modifiers: .command)
+
+                Button("Zoom In") {
+                    state.browser.zoomIn()
+                }
+                .keyboardShortcut("=", modifiers: .command)
+
+                Button("Zoom Out") {
+                    state.browser.zoomOut()
+                }
+                .keyboardShortcut("-", modifiers: .command)
+
+                Button("Actual Size") {
+                    state.browser.resetZoom()
+                }
+                .keyboardShortcut("0", modifiers: .command)
+
+                Divider()
+
+                Button("Next Tab") {
+                    state.browser.selectNextTab()
+                }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+
+                Button("Previous Tab") {
+                    state.browser.selectPreviousTab()
+                }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+
+                ForEach(1...9, id: \.self) { index in
+                    Button("Tab \(index)") {
+                        state.browser.selectTab(at: index - 1)
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index)")), modifiers: .command)
+                }
+            }
+
+            CommandMenu("Studio") {
+                Button("Extract Page Context") {
+                    Task { await state.extractActivePageContext() }
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
 
                 Button("Toggle Studio Sidebar") {
                     state.isSidebarVisible.toggle()

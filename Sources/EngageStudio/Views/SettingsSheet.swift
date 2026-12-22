@@ -132,6 +132,37 @@ struct SettingsSheet: View {
                     Toggle("Auto-Scrub AI Artifacts (em-dashes, curly quotes, meta chatter)", isOn: $draftSettings.autoScrubArtifacts)
                 }
 
+                Section("Browsing & Built-In Protection") {
+                    Toggle("Ad, Tracker, Popup & Cryptominer Blocker (\(ContentBlocker.ruleCount) native rules)", isOn: Binding(
+                        get: { state.browser.contentBlockerActive },
+                        set: { state.browser.setContentBlockerEnabled($0) }
+                    ))
+                    Toggle("Warn Before Downloading Risky Files (.dmg, .pkg, .exe, scripts)", isOn: Binding(
+                        get: { state.browser.warnRiskyDownloads },
+                        set: { state.browser.setWarnRiskyDownloads($0) }
+                    ))
+                    Label("Apple Safe Browsing fraudulent website warning is enabled on all tabs.", systemImage: "checkmark.shield.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    if !state.browser.allowlistedHosts.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Paused Sites")
+                                .font(.caption.weight(.semibold))
+                            ForEach(Array(state.browser.allowlistedHosts).sorted(), id: \.self) { host in
+                                HStack {
+                                    Text(host).font(.caption.monospaced())
+                                    Spacer()
+                                    Button("Re-enable Protection") {
+                                        state.browser.toggleAllowlist(for: host)
+                                    }
+                                    .controlSize(.mini)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Section("Saved Data & WebKit Session") {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {

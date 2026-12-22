@@ -110,6 +110,9 @@ public final class AppState {
                 await self?.extractActivePageContext(silent: true)
             }
         }
+        browser.onStatusToast = { [weak self] message, isError in
+            self?.showToast(message, isError: isError)
+        }
 
         // Load initial platform home URL.
         browser.load(urlString: initialPlatform.homeURL)
@@ -138,6 +141,11 @@ public final class AppState {
     public func selectPlatform(_ platform: Platform) {
         selectedPlatformId = platform.id
         browser.load(urlString: platform.homeURL)
+    }
+
+    public func openPlatformInNewTab(_ platform: Platform) {
+        selectedPlatformId = platform.id
+        browser.createNewTab(urlString: platform.homeURL, switchToTab: true)
     }
 
     private func syncPlatformForURL(_ url: URL) {

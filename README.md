@@ -25,9 +25,9 @@ Existing files are loaded non-destructively (never rewritten on startup unless y
   - `DraftGenerator.swift` — 1-pass / 2-pass humanize pipeline producing `Direct`, `Conversational`, and `Punchy` variants.
   - `HumanityScorer.swift` — Artifact scrubbing (em-dashes, curly quotes, zero-width chars, meta-chatter) and 0–100 human-likeness scoring.
   - `PageScripts.swift` — Built-in DOM extractors (`reddit`, `hackerNews`, `xTwitter`, `linkedIn`, `github`, `genericWeb` + `customSelectors`/`customExtractorJS`) and framework-safe reply-box injector with clipboard fallback.
-  - `ContentBlocker.swift` — Login-safe `WKContentRuleList` ad/tracker blocker.
+  - `ContentBlocker.swift` — Zero-dependency native `WKContentRuleList` (100+ ad, tracker, popunder, cryptominer & cosmetic CSS rules), `ThreatGuard` navigation/scheme/download checks, and lightweight anti-popunder JS guard.
   - `NotificationService.swift` — `UNUserNotificationCenter` completion notifications.
-- `Sources/EngageStudio/ViewModels/` — `@MainActor @Observable` `AppState` and `BrowserController`.
+- `Sources/EngageStudio/ViewModels/` — `@MainActor @Observable` `AppState`, `BrowserTab`, and multi-tab `BrowserController` (Safari UA, fullscreen video, AirPlay, zoom, Find in Page, downloads, Apple Safe Browsing warning, per-site shield allowlist).
 - `Sources/EngageStudio/Views/` — `MainWorkspaceView`, `BrowserPaneView`, `StudioSidebarView`, `ComposeView`, `DraftsLibraryView`, `PlatformManagerSheet`, `SettingsSheet`, and shared components.
 
 ## Build, Test, and Run
