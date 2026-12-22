@@ -37,7 +37,7 @@ public final class AppState {
     // Navigation & UI state
     public var selectedPlatformId: String
     public var studioTab: StudioTab = .compose
-    public var isSidebarVisible: Bool = true
+    public var isSidebarVisible: Bool = false
     public var showSettingsSheet: Bool = false
     public var showPlatformManagerSheet: Bool = false
     public var dataWarnings: [String] = []
@@ -114,8 +114,8 @@ public final class AppState {
             self?.showToast(message, isError: isError)
         }
 
-        // Load initial platform home URL.
-        browser.load(urlString: initialPlatform.homeURL)
+        // Restore previous session tabs if any; otherwise start on a clean New Tab.
+        browser.restoreSessionIfAvailable()
         notifications.requestAuthorizationIfNeeded()
     }
 

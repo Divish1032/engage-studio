@@ -498,6 +498,8 @@ public final class BrowserController: NSObject {
     private static let videoEnabledKey = "engageStudio.adAccel.videoEnabled"
     private static let videoSpeedKey = "engageStudio.adAccel.videoSpeed"
     private static let videoPreferSkipKey = "engageStudio.adAccel.videoPreferSkip"
+    private static let sessionTabsKey = "engageStudio.sessionTabs"
+    private static let sessionActiveIndexKey = "engageStudio.sessionActiveIndex"
 
     public static let availableVideoSpeeds = [2, 4, 8, 10, 20]
 
@@ -544,6 +546,10 @@ public final class BrowserController: NSObject {
     public var onPageFinished: ((URL) -> Void)?
     @ObservationIgnored
     public var onStatusToast: ((String, Bool) -> Void)?
+    @ObservationIgnored
+    private var isRestoringSession: Bool = false
+    @ObservationIgnored
+    private var terminateObserver: NSObjectProtocol?
 
     public override init() {
         let defaults = UserDefaults.standard
@@ -562,7 +568,80 @@ public final class BrowserController: NSObject {
 
         let firstTab = BrowserTab(id: activeTabId, controller: self)
         self.tabs = [firstTab]
+        self.terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.persistSession()
+            }
+        }
         installAdAcceleratorEngine()
+    }
+
+    public func persistSession() {
+        guard !isRestoringSession else { return }
+        let urls = tabs.map { tab -> String in
+            if tab.isNewTabPage { return "" }
+            return tab.currentURLString
+        }
+        let activeIdx = tabs.firstIndex(where: { $0.id == activeTabId }) ?? 0
+        let defaults = UserDefaults.standard
+        // Only persist meaningful session state (skip storing a single empty New Tab as a "session").
+        if urls.count == 1 && urls[0].isEmpty {
+            defaults.removeObject(forKey: Self.sessionTabsKey)
+            defaults.removeObject(forKey: Self.sessionActiveIndexKey)
+        } else {
+            defaults.set(urls, forKey: Self.sessionTabsKey)
+            defaults.set(activeIdx, forKey: Self.sessionActiveIndexKey)
+        }
+    }
+
+    public func restoreSessionIfAvailable() {
+        let defaults = UserDefaults.standard
+        guard let savedURLs = defaults.stringArray(forKey: Self.sessionTabsKey),
+              !savedURLs.isEmpty else {
+            // No saved session — leave the single clean New Tab open.
+            return
+        }
+
+        let validEntries = savedURLs.filter { raw in
+            if raw.isEmpty { return true }
+            guard let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                return false
+            }
+            return true
+        }
+        guard !validEntries.isEmpty else { return }
+        let savedActive = defaults.integer(forKey: Self.sessionActiveIndexKey)
+
+        isRestoringSession = true
+        defer { isRestoringSession = false }
+
+        // Reuse the initial tab for index 0, create additional tabs for the rest.
+        let first = activeTab
+        if !validEntries[0].isEmpty {
+            load(urlString: validEntries[0], in: first)
+        } else {
+            first.resetToNewTab()
+        }
+
+        for raw in validEntries.dropFirst() {
+            let tab = BrowserTab(controller: self)
+            tabs.append(tab)
+            if !raw.isEmpty {
+                load(urlString: raw, in: tab)
+            }
+        }
+
+        let targetIdx = min(max(0, savedActive), tabs.count - 1)
+        activeTabId = tabs[targetIdx].id
+        if let url = activeTab.webView.url, !activeTab.isNewTabPage {
+            onURLChanged?(url)
+        }
     }
 
     public var activeTab: BrowserTab {
@@ -634,6 +713,7 @@ public final class BrowserController: NSObject {
         } else if switchToTab {
             focusAddressBarToken += 1
         }
+        persistSession()
         return tab
     }
 
@@ -644,6 +724,7 @@ public final class BrowserController: NSObject {
             activeTabId = tab.id
         }
         tab.load(url: url)
+        persistSession()
     }
 
     public func selectTab(_ id: UUID) {
@@ -652,6 +733,7 @@ public final class BrowserController: NSObject {
         if let url = activeTab.webView.url, !activeTab.isNewTabPage {
             onURLChanged?(url)
         }
+        persistSession()
     }
 
     public func selectNextTab() {
@@ -690,6 +772,7 @@ public final class BrowserController: NSObject {
         if tabs.count == 1 {
             tab.resetToNewTab()
             focusAddressBarToken += 1
+            persistSession()
             return
         }
         tab.teardown()
@@ -701,6 +784,7 @@ public final class BrowserController: NSObject {
                 onURLChanged?(url)
             }
         }
+        persistSession()
     }
 
     public func closeOtherTabs(keeping id: UUID) {
@@ -713,6 +797,7 @@ public final class BrowserController: NSObject {
         }
         tabs.removeAll(where: { $0.id != id })
         activeTabId = id
+        persistSession()
     }
 
     public func reopenClosedTab() {
@@ -941,6 +1026,7 @@ public final class BrowserController: NSObject {
         if blockedDomainMatch(for: url) == nil {
             history.recordVisit(url: url, title: tab.webView.title)
         }
+        persistSession()
         if tab.id == activeTabId {
             onPageFinished?(url)
         }
