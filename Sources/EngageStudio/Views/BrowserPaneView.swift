@@ -115,72 +115,72 @@ struct BrowserPaneView: View {
     // MARK: - Compact Tab Strip (Row 2)
 
     private var tabStrip: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     ForEach(state.browser.tabs) { tab in
                         tabChip(tab)
                     }
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 5)
             }
 
             Button {
                 state.browser.createNewTab(switchToTab: true)
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 24, height: 22)
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help("New Tab (⌘T)")
         }
-        .padding(.horizontal, 8)
-        .frame(height: 30)
+        .padding(.horizontal, 10)
+        .frame(height: 40)
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.75))
     }
 
     private func tabChip(_ tab: BrowserTab) -> some View {
         let isActive = tab.id == state.browser.activeTabId
-        return HStack(spacing: 6) {
+        return HStack(spacing: 7) {
             if tab.isLoading {
                 ProgressView()
                     .controlSize(.mini)
-                    .frame(width: 12, height: 12)
+                    .frame(width: 14, height: 14)
             } else {
                 Image(systemName: iconForTab(tab))
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-                    .frame(width: 12, height: 12)
+                    .frame(width: 14, height: 14)
             }
 
             Text(tab.displayTitle)
-                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? .primary : .secondary)
                 .lineLimit(1)
-                .frame(minWidth: 50, maxWidth: 185, alignment: .leading)
+                .frame(minWidth: 60, maxWidth: 210, alignment: .leading)
 
             Button {
                 state.browser.closeTab(tab.id)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 14, height: 14)
-                    .background(Circle().fill(Color.primary.opacity(isActive ? 0.08 : 0.04)))
+                    .frame(width: 17, height: 17)
+                    .background(Circle().fill(Color.primary.opacity(isActive ? 0.09 : 0.04)))
             }
             .buttonStyle(.plain)
             .help("Close Tab (⌘W)")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5.5)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(isActive ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(0.03))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(isActive ? Color.primary.opacity(0.14) : Color.primary.opacity(0.05), lineWidth: 0.75)
         )
         .contentShape(Rectangle())

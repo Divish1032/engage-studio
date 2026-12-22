@@ -48,6 +48,7 @@ public struct MainWorkspaceView: View {
                     state.browser.goBack()
                 } label: {
                     Image(systemName: "chevron.left")
+                        .font(.system(size: 13.5, weight: .medium))
                 }
                 .disabled(!state.browser.canGoBack)
                 .help("Back (⌘[)")
@@ -56,6 +57,7 @@ public struct MainWorkspaceView: View {
                     state.browser.goForward()
                 } label: {
                     Image(systemName: "chevron.right")
+                        .font(.system(size: 13.5, weight: .medium))
                 }
                 .disabled(!state.browser.canGoForward)
                 .help("Forward (⌘])")
@@ -68,6 +70,7 @@ public struct MainWorkspaceView: View {
                     }
                 } label: {
                     Image(systemName: state.browser.isLoading ? "xmark" : "arrow.clockwise")
+                        .font(.system(size: 13.5, weight: .medium))
                 }
                 .disabled(state.browser.activeTab.isNewTabPage)
                 .help(state.browser.isLoading ? "Stop" : "Reload (⌘R)")
@@ -91,6 +94,7 @@ public struct MainWorkspaceView: View {
                             .controlSize(.small)
                     } else {
                         Label("Extract", systemImage: "text.viewfinder")
+                            .font(.system(size: 13.5))
                     }
                 }
                 .disabled(state.browser.activeTab.isNewTabPage)
@@ -99,14 +103,16 @@ public struct MainWorkspaceView: View {
                 Button {
                     state.browser.createNewTab(switchToTab: true)
                 } label: {
-                    Label("New Tab", systemImage: "plus")
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .medium))
                 }
                 .help("New Tab (⌘T)")
 
                 Button {
                     state.showSettingsSheet = true
                 } label: {
-                    Label("Settings", systemImage: "gearshape")
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 14))
                 }
                 .help("Settings (⌘,)")
 
@@ -115,7 +121,8 @@ public struct MainWorkspaceView: View {
                         state.isSidebarVisible.toggle()
                     }
                 } label: {
-                    Label("Studio", systemImage: "sidebar.right")
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 14))
                 }
                 .help("Toggle Studio Sidebar for full-width browsing (⌘⇧I)")
             }
@@ -162,23 +169,24 @@ public struct MainWorkspaceView: View {
                 Label("Manage Platforms...", systemImage: "square.stack.3d.up")
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Image(systemName: state.activePlatform.symbolName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(Color(hex: state.activePlatform.accentHex))
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 2)
         }
         .menuIndicator(.hidden)
         .help("Switch Platform (\(state.activePlatform.name))")
     }
 
     private var addressBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: state.browser.currentURLString.hasPrefix("https://") ? "lock.fill" : "magnifyingglass")
-                .font(.system(size: 11))
+                .font(.system(size: 12.5))
                 .foregroundStyle(state.browser.currentURLString.hasPrefix("https://") ? .green : .secondary)
 
             TextField(
@@ -189,7 +197,7 @@ public struct MainWorkspaceView: View {
                 )
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 12.5))
+            .font(.system(size: 13.5))
             .focused($isAddressBarFocused)
             .onSubmit {
                 state.browser.load(urlString: state.browser.addressBarText)
@@ -201,7 +209,7 @@ public struct MainWorkspaceView: View {
                     state.browser.addressBarText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -212,20 +220,20 @@ public struct MainWorkspaceView: View {
                     state.browser.resetZoom()
                 } label: {
                     Text("\(Int((state.browser.activeTab.pageZoom * 100).rounded()))%")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
                         .background(Color.primary.opacity(0.08), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .help("Reset zoom (⌘0)")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.9), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6.5)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.92), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .stroke(isAddressBarFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.12), lineWidth: 1)
         )
     }
@@ -237,12 +245,13 @@ public struct MainWorkspaceView: View {
         return Button {
             showShieldPopover.toggle()
         } label: {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 Image(systemName: shieldOn ? "shield.checkered" : "shield.slash")
+                    .font(.system(size: 14))
                     .foregroundStyle(shieldOn ? Color.green : (hostAllowed ? Color.orange : Color.secondary))
                 if !state.browser.blockedEvents.isEmpty {
                     Text("\(state.browser.blockedEvents.count)")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.green)
                 }
