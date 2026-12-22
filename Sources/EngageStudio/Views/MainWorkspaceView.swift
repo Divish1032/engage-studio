@@ -13,16 +13,18 @@ public struct MainWorkspaceView: View {
         self.state = state
     }
 
-    private var currentSuggestions: [HistoryEntry] {
-        // When the bar holds the exact current page URL, show recent history so clicking doesn't hide everything.
-        let raw = state.browser.addressBarText
-        let effectiveQuery = raw == state.browser.currentURLString ? "" : raw
-        return state.browser.history.suggestions(for: effectiveQuery, limit: 8)
-    }
-
     private var effectiveSuggestionQuery: String {
         let raw = state.browser.addressBarText
         return raw == state.browser.currentURLString ? "" : raw
+    }
+
+    private var hasUserTypedQuery: Bool {
+        !effectiveSuggestionQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var currentSuggestions: [HistoryEntry] {
+        guard hasUserTypedQuery else { return [] }
+        return state.browser.history.suggestions(for: effectiveSuggestionQuery, limit: 8)
     }
 
     public var body: some View {
@@ -37,7 +39,7 @@ public struct MainWorkspaceView: View {
                 }
             }
 
-            if showAddressSuggestions {
+            if showAddressSuggestions && hasUserTypedQuery {
                 HistorySuggestionsDropdown(
                     query: effectiveSuggestionQuery,
                     suggestions: currentSuggestions,
@@ -84,11 +86,18 @@ public struct MainWorkspaceView: View {
         .animation(.easeOut(duration: 0.12), value: showAddressSuggestions)
         .onChange(of: state.browser.focusAddressBarToken) { _, _ in
             isAddressBarFocused = true
-            openAddressSuggestions()
+            // Do not open suggestions until the user actually starts typing.
+            showAddressSuggestions = false
+            addressHighlightIndex = nil
+        }
+        .onChange(of: state.browser.activeTabId) { _, _ in
+            showAddressSuggestions = false
+            addressHighlightIndex = nil
         }
         .onChange(of: isAddressBarFocused) { _, focused in
             if focused {
-                openAddressSuggestions()
+                hideSuggestionsTask?.cancel()
+                showAddressSuggestions = hasUserTypedQuery
             } else {
                 // Brief delay so clicks inside the dropdown register before unmounting.
                 hideSuggestionsTask?.cancel()
@@ -102,8 +111,16 @@ public struct MainWorkspaceView: View {
                 }
             }
         }
-        .onChange(of: state.browser.addressBarText) { _, _ in
+        .onChange(of: state.browser.addressBarText) { oldValue, newValue in
             addressHighlightIndex = nil
+            if isAddressBarFocused && newValue != oldValue {
+                let typed = newValue != state.browser.currentURLString &&
+                    !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                showAddressSuggestions = typed
+            } else if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                        newValue == state.browser.currentURLString {
+                showAddressSuggestions = false
+            }
         }
         .confirmationDialog("Clear Browsing History?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
             Button("Clear History", role: .destructive) {
@@ -210,7 +227,7 @@ public struct MainWorkspaceView: View {
 
     private func openAddressSuggestions() {
         hideSuggestionsTask?.cancel()
-        showAddressSuggestions = true
+        showAddressSuggestions = hasUserTypedQuery
     }
 
     private func dismissAddressSuggestions() {
