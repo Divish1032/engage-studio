@@ -1,68 +1,171 @@
 # Engage Studio
 
-Native macOS SwiftUI + WKWebView app for browsing Reddit, Hacker News, X / Twitter, LinkedIn, GitHub, and any website alongside an AI drafting studio powered by the local `agy` CLI.
+A fast, private, native macOS **SwiftUI + WKWebView** browser paired with a thread-aware **AI Writing Studio** — built with **zero external Swift dependencies**.
 
-## App Identity & Data Compatibility
+Browse normally in a clean 2-row tabbed browser (with fullscreen video, built-in ad/tracker/popup protection, local history, and session restore), then toggle open the **Studio** sidebar whenever you want to extract a nested comment thread, pick a specific comment on the page, brainstorm new post topics for a channel, and draft human-sounding replies or posts via your local `agy` CLI.
 
-- Bundle ID: `com.local.EngageStudio`
-- Executable: `EngageStudio`
-- Version: `1.1.0` (`2`)
-- Persistent WebKit data store: `WKWebsiteDataStore.default()` (preserves cookies/sessions under `~/Library/WebKit/com.local.EngageStudio/` and `~/Library/HTTPStorages/com.local.EngageStudio.binarycookies`)
-- App data directory: `~/Library/Application Support/EngageStudio/`
-  - `settings.json`
-  - `platforms.json`
-  - `drafts.json`
-  - `seen-notifications.json`
+---
 
-Existing files are loaded non-destructively (never rewritten on startup unless you make a change). If a file ever fails to decode, a timestamped `.backup-*.json` copy is preserved alongside a UI warning.
+## Key Features
 
-## Architecture
+### Native macOS Tabbed Browser
+- **Compact 2-row chrome**: Unified toolbar (Back/Forward/Reload, Platform switcher menu, URL/search bar, Ad Shield, Extract, `+`, Settings, Studio toggle) + clean tab bar.
+- **Full everyday browsing**: Multi-tab sessions with preserved state, HTML5 fullscreen video, AirPlay, Find in Page (`⌘F`), zoom (`⌘+`/`⌘-`/`⌘0`), file downloads with risky-extension warnings, session tab restore (or clean New Tab on fresh launch), and Studio sidebar collapsed by default.
+- **Local history & autocomplete**: Live-filtered URL/history suggestions while typing (never intruding before you type), plus a New Tab start page featuring **Most Visited** and **Recently Used** sections.
+- **Built-in Ad Accelerator & Threat Shield**: Zero-dependency native `WKContentRuleList` (83,797 compiled WebKit rules from HaGeZi ads + popups lists), 253,174 threat/popup domains checked in `ThreatGuard`, 13,032 cosmetic selectors, Apple Safe Browsing warnings, per-site pause controls, site-compatibility rules, and video ad assist (`2×`–`20×` / auto-skip).
 
-- `Sources/EngageStudio/Models/` — `Codable` + `Sendable` schemas matching the existing JSON files (`AppSettings`, `Platform`, `Draft`, `Persona`, `PageContext`, `GenerationModels`).
-- `Sources/EngageStudio/Services/`
-  - `DataStore.swift` — Atomic JSON persistence, ISO-8601 compatibility, safe backup handling.
-  - `AgyClient.swift` — Auto-detection (`/Applications/Gemini.app/Contents/Helpers/agy`, override, Antigravity/Homebrew/`PATH`), model listing, non-interactive print mode execution with JSON schema support.
-  - `DraftGenerator.swift` — 1-pass / 2-pass humanize pipeline producing `Direct`, `Conversational`, and `Punchy` variants.
-  - `HumanityScorer.swift` — Artifact scrubbing (em-dashes, curly quotes, zero-width chars, meta-chatter) and 0–100 human-likeness scoring.
-  - `PageScripts.swift` — Built-in DOM extractors (`reddit`, `hackerNews`, `xTwitter`, `linkedIn`, `github`, `genericWeb` + `customSelectors`/`customExtractorJS`) and framework-safe reply-box injector with clipboard fallback.
-  - `ContentBlocker.swift` — Integrates the user's own **Ad Accelerator v0.16.3** extension engine natively into `WKWebView` (zero external libraries): unmodified pure-JS modules (`core.js`, `detector.js`, `sites.js`, `video-actions.js`, `site-compat.js`, `element-rules.js`, `element-picker.js`, `adaptive-core.js`, `adaptive-elements.js`, `content.js`) wrapped in a scoped `const chrome` bridge (no `window.chrome` pollution), `cosmetic.json` (13,032 selectors), HaGeZi `ads.txt` + `popups.txt` (83,795 unique domains compiled into `WKContentRuleList` at build time via `Scripts/build_wk_rules.py`), and `ThreatGuard` loading all 253,174 unique domains including `threats.txt` for instant main-frame/popup blocking.
-  - `NotificationService.swift` — `UNUserNotificationCenter` completion notifications.
-- `Sources/EngageStudio/ViewModels/` — `@MainActor @Observable` `AppState`, `BrowserTab`, and multi-tab `BrowserController` (Safari UA, fullscreen video, AirPlay, zoom, Find in Page, downloads, Apple Safe Browsing warning, per-site shield allowlist, live video ad assist controls).
+### Thread-Aware AI Writing Studio
+- **Nested Comment Thread Extraction**: Extracts full nested comment trees (`depth`, `parentId`, `author`, `OP` badge, score, timestamp) on **Reddit** (new `shreddit` & `old.reddit.com`), **Hacker News**, **X / Twitter**, **GitHub**, **LinkedIn**, and custom/generic sites.
+- **Pick Comment Directly on the Page** (`⌘⇧K`): Hover any nested comment right inside the webpage and click once to lock onto that exact comment and its full ancestor chain (`Original Post → Root Comment → Parent → Target Comment`), or browse/search the interactive **Comment Tree** in the sidebar.
+- **Smart New Post Studio**:
+  - Choose a post basis: **This Channel** (reads subreddit/repo description, rules, and recent feed posts to match the community vibe), **Open Post** (draft a fresh standalone post inspired by an open post or any post picked from the feed), or **From Scratch**.
+  - **Topic & Format Selector**: Pick a post format (`Discussion`, `Question`, `Experience`, `Hot Take`, `Show & Tell`, `Tips / Breakdown`) or click **Suggest Topics** to generate 5 concrete, community-tuned post ideas.
+- **Human-First Drafting Pipeline**:
+  - Multi-select tones, 3 built-in personas (`Everyday Redditor`, `Dry Tech Insider`, `Punchy Storyteller`), optional steering prompt, **2-Pass Humanize**, automatic AI-artifact scrubbing (em-dashes, curly quotes, meta-chatter), and a live `0–100` **Humanity Score** with telltale breakdown.
+  - Generates 3 distinct angles (`Direct`, `Conversational`, `Punchy`), supports **Insert into Page** (target-comment & title+body aware, with clipboard fallback), and saves drafts to a searchable **Drafts Library**.
+- **Custom Platform Manager**: Edit guidelines, CSS selectors, or custom JS extractors for built-in or user-added sites.
 
-## Syncing Ad Accelerator Updates
+---
 
-Whenever you publish a newer build in `/Users/itachi/Documents/Github/chrome-extensions/ad-accelerator/outputs/`:
+## Requirements
 
+- **macOS 14.0 (Sonoma)** or newer (Apple Silicon or Intel)
+- **Xcode 16+ / Swift 6.0+** (`swift --version`)
+- **Python 3** (standard macOS/Xcode toolchain — used only by `Scripts/build_wk_rules.py` during bundling)
+- **For AI drafting (optional for pure browsing)**: the local `agy` CLI installed and signed in.
+  - Auto-detected at `/Applications/Gemini.app/Contents/Helpers/agy`, `/Applications/Antigravity.app/Contents/Helpers/agy`, Homebrew paths, or `$PATH`.
+  - Can be overridden anytime in **Settings (`⌘,`)**.
+
+---
+
+## Quick Start & Installation
+
+### 1. Clone the repository
 ```bash
-./Scripts/sync_ad_accelerator.sh
-./Scripts/build_app.sh release
+git clone https://github.com/<your-username>/engage-studio.git
+cd engage-studio
 ```
-- `Sources/EngageStudio/Views/` — `MainWorkspaceView`, `BrowserPaneView`, `StudioSidebarView`, `ComposeView`, `DraftsLibraryView`, `PlatformManagerSheet`, `SettingsSheet`, and shared components.
 
-## Build, Test, and Run
-
+### 2. Build and run directly
 ```bash
-# Run unit tests
-swift test
-
-# Build, generate AppIcon.icns, assemble, and ad-hoc codesign Engage Studio.app
-chmod +x Scripts/build_app.sh
-./Scripts/build_app.sh release   # or: debug
-
-# Launch
+chmod +x Scripts/build_app.sh Scripts/install_app.sh Scripts/build_wk_rules.py
+./Scripts/build_app.sh release
 open "build/Engage Studio.app"
 ```
 
-## `agy` CLI Notes & Quirks
+### 3. Install to `/Applications` (optional)
+```bash
+./Scripts/install_app.sh
+open "/Applications/Engage Studio.app"
+```
 
-1. Not on default shell `PATH` — auto-detected at `/Applications/Gemini.app/Contents/Helpers/agy` (overridable in Settings).
-2. Always invoked with `--print=<prompt>` (attached with `=`). Passing bare `--print` followed by another flag causes `agy` to consume the next flag as the prompt, and `--print -` sends literal `"-"` instead of reading stdin.
-3. Model IDs ending in `-low`, `-medium`, `-high`, `-xhigh`, `-none`, or `-max` already encode reasoning effort; passing a mismatched `--effort` fails with exit code `1` (`conflicts with --effort=...`). `AgyClient` omits `--effort` automatically for those models.
-4. `agy models` prints spinner frames with `\r` before lines; the parser strips ANSI codes and takes the final segment per line.
-5. With `--json-schema`, `agy` may emit `num_turns: 2` and repeat the JSON object inside `response`. `DraftGenerator` reads `structured_output` first, avoiding concatenated JSON parse failures.
+> **Note on ad-hoc signing**: `Scripts/build_app.sh` ad-hoc codesigns `Engage Studio.app` (`codesign --force --deep --sign -`) so `WKWebView` persistent storage and notifications work cleanly on your Mac without needing a paid Apple Developer certificate.
 
-To run the optional real-data decode test against isolated copies of your saved JSON files:
+---
+
+## How to Use
+
+### Replying to a Nested Comment Thread
+1. Browse to any Reddit, Hacker News, X, or GitHub thread.
+2. Click **Extract** (`⌘⇧E`) in the top bar or press **`⌘⇧K`** (**Pick Comment on Page**).
+3. Either **click any comment directly on the page** or select one inside the **Comment Tree** in the Studio sidebar.
+   - Engage Studio highlights the comment on the page and displays the full **Root → Parent → Target** breadcrumb chain sent to the model.
+4. Choose a Persona, Tones, and optional Steering Prompt, then press **`⌘Return`** to generate `Direct`, `Conversational`, and `Punchy` replies.
+5. Click **Insert** to populate the active reply box (or auto-copy to clipboard), **Copy**, or **Save**.
+
+### Drafting a New Post from a Channel or Post
+1. Open a subreddit/channel feed (e.g. `r/macapps`), a GitHub repo, or an existing post.
+2. Open Studio (`⌘⇧I`), switch to **New Post**, and choose **This Channel**, **Open Post**, or **From Scratch**.
+3. Click **Read Channel / Page** (or **Pick Post on Page** to select any post from the feed).
+4. Optionally click **Suggest Topics** to generate 5 community-fit ideas, pick a post format, and press **`⌘Return`**.
+
+### Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `⌘T` / `⌘W` / `⌘⇧T` | New Tab / Close Tab / Reopen Closed Tab |
+| `⌘L` / `⌘R` / `⌘F` | Focus Address Bar / Reload / Find in Page |
+| `⌘[` / `⌘]` | Back / Forward |
+| `⌘⇧[` / `⌘⇧]` / `⌘1`–`⌘9` | Previous Tab / Next Tab / Jump to Tab |
+| `⌘+` / `⌘-` / `⌘0` | Zoom In / Zoom Out / Reset Zoom |
+| `⌘Y` | Open New Tab with History (Most Visited & Recently Used) |
+| `⌘⇧I` | Toggle Studio Sidebar |
+| `⌘⇧E` | Open Studio & Extract Active Page Context |
+| `⌘⇧K` | Pick Comment Directly on Page |
+| `⌘⇧D` / `⌘⇧P` | Show Drafts Library / Manage Platforms |
+| `⌘Return` | Generate Drafts |
+| `⌘,` | Open Settings |
+
+---
+
+## Local Data & Privacy
+
+All data stays strictly on your Mac — Engage Studio has **no analytics or telemetry**:
+
+- **App data**: `~/Library/Application Support/EngageStudio/`
+  - `settings.json` — CLI path, model, effort, humanize & scrubbing defaults
+  - `platforms.json` — built-in and custom platform definitions
+  - `drafts.json` — saved drafts and alternates
+  - `history.json` — local browsing history for autocomplete & New Tab
+  - `seen-notifications.json` — notification state
+- **WebKit sessions**: `WKWebsiteDataStore.default()` under bundle ID `com.local.EngageStudio` preserves logins and cookies across rebuilds.
+- Existing files are loaded non-destructively; if a file fails to decode, a timestamped `.backup-*.json` copy is preserved automatically.
+
+---
+
+## Architecture
+
+```
+engage-studio/
+├── Package.swift
+├── Resources/
+│   ├── Info.plist
+│   ├── AppIcon.icns
+│   └── AdAccelerator/        # Bundled JS engine & HaGeZi/EasyList filters
+├── Scripts/
+│   ├── build_app.sh          # Compiles Swift binary, WebKit rules, icon, and signs .app
+│   ├── build_wk_rules.py     # Builds WKContentRuleList JSON from ads.txt + popups.txt
+│   ├── install_app.sh        # Builds and installs Engage Studio.app into /Applications
+│   ├── generate_icon.swift   # Generates AppIcon.icns via CoreGraphics/AppKit
+│   └── sync_ad_accelerator.sh
+├── Sources/EngageStudio/
+│   ├── EngageStudioApp.swift
+│   ├── Models/               # AppSettings, Platform, Draft, Persona, PageContext, GenerationModels
+│   ├── Services/             # DataStore, HistoryStore, AgyClient, DraftGenerator, HumanityScorer, PageScripts, ContentBlocker, NotificationService
+│   ├── ViewModels/           # AppState, BrowserController, BrowserTab
+│   └── Views/                # MainWorkspaceView, BrowserPaneView, StudioSidebarView, ComposeView, DraftsLibraryView, PlatformManagerSheet, SettingsSheet
+└── Tests/EngageStudioTests/  # Unit tests (schema, history, thread extraction, humanity, agy CLI, content blocker)
+```
+
+---
+
+## Development & Testing
 
 ```bash
+# Run all unit tests
+swift test
+
+# Optional: test decoding against isolated copies of existing Application Support JSON files
 ENGAGE_STUDIO_FIXTURES_DIR=/path/to/copied-fixtures swift test
+
+# Build debug bundle for fast iteration
+./Scripts/build_app.sh debug
+
+# Optional: sync newer Ad Accelerator filter/script builds
+./Scripts/sync_ad_accelerator.sh /path/to/ad-accelerator/outputs
 ```
+
+### `agy` CLI Integration Notes
+- `AgyClient` always passes `--print=<prompt>` (attached with `=`) so prompts cannot be misparsed as flags.
+- Model IDs ending in `-low`, `-medium`, `-high`, `-xhigh`, `-none`, or `-max` already encode reasoning effort; `AgyClient` omits `--effort` automatically for those models to avoid `agy` conflict errors.
+- `DraftGenerator` reads `structured_output` first when `--json-schema` is enabled, cleanly handling multi-turn JSON responses.
+
+---
+
+## Contributing & License
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening a pull request.
+
+- Licensed under the [MIT License](LICENSE).
+- Filter list and bundled asset attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- For security or privacy reports, see [SECURITY.md](SECURITY.md).

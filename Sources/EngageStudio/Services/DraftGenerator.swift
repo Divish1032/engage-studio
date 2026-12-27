@@ -16,6 +16,10 @@ public struct DraftGenerator: Sendable {
         let variants: [RawVariant]
     }
 
+    private struct RawTopicsPayload: Decodable {
+        let topics: [TopicSuggestion]
+    }
+
     public func generate(
         request: GenerationRequest,
         onPhase: @escaping @Sendable (GenerationPhase) -> Void
@@ -91,6 +95,49 @@ public struct DraftGenerator: Sendable {
         )
     }
 
+    public func suggestTopics(
+        platform: Platform,
+        context: PageContext,
+        basis: NewPostBasis,
+        communityOverride: String,
+        selectedFeedPost: FeedPostPreview?,
+        steeringHint: String,
+        model: String,
+        effortLevel: String,
+        agyPathOverride: String
+    ) async throws -> [TopicSuggestion] {
+        let prompt = Self.buildTopicSuggestionPrompt(
+            platform: platform,
+            context: context,
+            basis: basis,
+            communityOverride: communityOverride,
+            selectedFeedPost: selectedFeedPost,
+            steeringHint: steeringHint
+        )
+        let schema = Self.topicsJsonSchema()
+        let result = try await client.runPrint(
+            prompt: prompt,
+            model: model,
+            effortLevel: effortLevel,
+            pathOverride: agyPathOverride,
+            jsonSchema: schema,
+            timeoutSeconds: 90
+        )
+
+        let decoder = JSONDecoder()
+        if let structured = result.response.structuredOutputData,
+           let payload = try? decoder.decode(RawTopicsPayload.self, from: structured),
+           !payload.topics.isEmpty {
+            return payload.topics
+        }
+        if let extracted = Self.extractJSONObject(from: result.response.response),
+           let payload = try? decoder.decode(RawTopicsPayload.self, from: extracted),
+           !payload.topics.isEmpty {
+            return payload.topics
+        }
+        throw AgyClientError.invalidOutput(result.response.response)
+    }
+
     public static func jsonSchema(includeTitle: Bool) -> String {
         if includeTitle {
             return #"{"type":"object","properties":{"variants":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"object","properties":{"label":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"}},"required":["label","title","body"],"additionalProperties":false}}},"required":["variants"],"additionalProperties":false}"#
@@ -98,15 +145,61 @@ public struct DraftGenerator: Sendable {
         return #"{"type":"object","properties":{"variants":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"object","properties":{"label":{"type":"string"},"body":{"type":"string"}},"required":["label","body"],"additionalProperties":false}}},"required":["variants"],"additionalProperties":false}"#
     }
 
+    public static func topicsJsonSchema() -> String {
+        #"{"type":"object","properties":{"topics":{"type":"array","minItems":4,"maxItems":5,"items":{"type":"object","properties":{"title":{"type":"string"},"angle":{"type":"string"},"format":{"type":"string"}},"required":["title","angle","format"],"additionalProperties":false}}},"required":["topics"],"additionalProperties":false}"#
+    }
+
+    public static func buildTopicSuggestionPrompt(
+        platform: Platform,
+        context: PageContext,
+        basis: NewPostBasis,
+        communityOverride: String,
+        selectedFeedPost: FeedPostPreview?,
+        steeringHint: String
+    ) -> String {
+        let contextText = context.formattedNewPostContext(
+            basis: basis,
+            communityOverride: communityOverride,
+            selectedFeedPost: selectedFeedPost
+        )
+        let hint = steeringHint.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return """
+        Do not call any tools, do not inspect files, do not run commands. Respond strictly with the requested JSON object.
+
+        TASK:
+        Suggest 5 concrete, original post topic ideas tailored for \(platform.name).
+        Each topic should sound like something a real community member would actually post — specific, grounded, zero clickbait, zero corporate fluff.
+        For each topic provide:
+        - `title`: a natural draft post title
+        - `angle`: 1 concise sentence describing the core take, question, or experience
+        - `format`: one of "Discussion", "Question", "Experience", "Hot Take", "Show & Tell", or "Tips / Breakdown"
+
+        PLATFORM GUIDELINES (\(platform.name)):
+        \(platform.writingGuidelines)
+
+        \(hint.isEmpty ? "" : "USER INTEREST / SEED IDEA:\n\(hint)\n")
+        CHANNEL / POST CONTEXT:
+        \(contextText.isEmpty ? "(General post on \(platform.name))" : contextText)
+        """
+    }
+
     public static func buildDraftingPrompt(request: GenerationRequest) -> String {
-        let contextText: String = {
-            let manual = request.manualContext.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !manual.isEmpty {
-                return manual
-            }
-            let extracted = request.context.formattedSummary
-            return extracted.isEmpty ? "(No page context extracted.)" : extracted
-        }()
+        let manual = request.manualContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let contextText: String
+        if !manual.isEmpty {
+            contextText = manual
+        } else if request.kind == .newPost {
+            let structured = request.context.formattedNewPostContext(
+                basis: request.newPostBasis,
+                communityOverride: request.communityOverride,
+                selectedFeedPost: request.selectedFeedPost
+            )
+            contextText = structured.isEmpty ? "(No page context extracted.)" : structured
+        } else {
+            let structured = request.context.formattedReplyContext(targetCommentId: request.targetCommentId)
+            contextText = structured.isEmpty ? "(No page context extracted.)" : structured
+        }
 
         let community = request.communityOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? request.context.community
@@ -114,14 +207,39 @@ public struct DraftGenerator: Sendable {
 
         let toneLine = request.tones.isEmpty ? "Natural, grounded" : request.tones.joined(separator: ", ")
         let steering = request.steeringPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topic = request.postTopic.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let taskLine: String
         let shapeLine: String
+        var extraTaskGuidance = ""
+
         if request.kind == .newPost {
             taskLine = "Write 3 distinct options for a NEW POST on \(request.platform.name)" + (community.isEmpty ? "." : " in \(community).")
             shapeLine = "Each variant must include a realistic `title` and `body`."
+            if !topic.isEmpty {
+                extraTaskGuidance += "\nCORE TOPIC TO WRITE ABOUT:\n\(topic)\n"
+            }
+            if let format = request.postFormat {
+                extraTaskGuidance += "\nPOST FORMAT (\(format.displayName)):\n\(format.promptGuidance)\n"
+            }
+            if request.newPostBasis == .post {
+                extraTaskGuidance += "\nBASIS:\nUse the referenced post/thread as inspiration for a standalone new post (fresh angle, follow-up experience, or broader question — do not sound like a fragment reply).\n"
+            } else if request.newPostBasis == .channel {
+                extraTaskGuidance += "\nBASIS:\nFit naturally into the target channel's culture and recent feed topics without copying any existing post.\n"
+            }
         } else {
-            taskLine = "Write 3 distinct options for a REPLY on \(request.platform.name)" + (community.isEmpty ? "." : " in \(community).")
+            if let targetId = request.targetCommentId, let target = request.context.comment(id: targetId) {
+                taskLine = "Write 3 distinct options for a DIRECT REPLY to \(target.displayAuthor)\(target.isOP ? " (the OP)" : "")'s comment inside this \(request.platform.name) thread" + (community.isEmpty ? "." : " in \(community).")
+                extraTaskGuidance = """
+
+                THREAD REPLY RULES:
+                - Address the TARGET COMMENT directly, while staying aware of the parent comments and original post above it.
+                - Do NOT re-summarize the thread or repeat points already made in the parent chain.
+                - Keep your reply naturally scoped to where it sits in the nested conversation (depth \(target.depth)).
+                """
+            } else {
+                taskLine = "Write 3 distinct options for a TOP-LEVEL REPLY to this \(request.platform.name) post" + (community.isEmpty ? "." : " in \(community).")
+            }
             shapeLine = "Each variant must include only `label` and `body` (no title)."
         }
 
@@ -132,7 +250,7 @@ public struct DraftGenerator: Sendable {
         \(taskLine)
         Produce exactly 3 variants labeled: "Direct", "Conversational", and "Punchy".
         \(shapeLine)
-
+        \(extraTaskGuidance)
         PLATFORM GUIDELINES (\(request.platform.name)):
         \(request.platform.writingGuidelines)
 
@@ -226,14 +344,12 @@ public struct DraftGenerator: Sendable {
             return parsed
         }
 
-        // Try decoding directly from response string (handles JSON-in-text or markdown fences).
         if let extractedData = extractJSONObject(from: response.response),
            let parsed = decodePayload(extractedData),
            !parsed.isEmpty {
             return parsed
         }
 
-        // Plain text fallback so a valid generation isn't lost if a model ignores schema.
         let fallbackText = response.response.trimmingCharacters(in: .whitespacesAndNewlines)
         if !fallbackText.isEmpty && !fallbackText.hasPrefix("{") {
             return [DraftAlternate(label: "Main Draft", body: fallbackText, title: kind == .newPost ? "" : nil)]

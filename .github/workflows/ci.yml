@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Swift toolchain
+        run: swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build release app bundle
+        run: |
+          chmod +x Scripts/build_app.sh Scripts/build_wk_rules.py
+          ./Scripts/build_app.sh release
+          codesign --verify --deep --strict "build/Engage Studio.app"

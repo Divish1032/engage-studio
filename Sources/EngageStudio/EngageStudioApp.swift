@@ -121,9 +121,16 @@ struct EngageStudioApp: App {
 
             CommandMenu("Studio") {
                 Button("Extract Page Context") {
+                    state.isSidebarVisible = true
+                    state.studioTab = .compose
                     Task { await state.extractActivePageContext() }
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+
+                Button("Pick Comment on Page") {
+                    Task { await state.togglePagePicker(mode: "comment") }
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
 
                 Button("Toggle Studio Sidebar") {
                     state.isSidebarVisible.toggle()

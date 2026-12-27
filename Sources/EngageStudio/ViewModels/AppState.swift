@@ -50,6 +50,14 @@ public final class AppState {
     public var useManualContext: Bool = false
     public var manualContext: String = ""
     public var communityOverride: String = ""
+    public var selectedCommentId: String? = nil
+    public var isPagePickerActive: Bool = false
+    public var newPostBasis: NewPostBasis = .channel
+    public var selectedFeedPostId: String? = nil
+    public var postTopic: String = ""
+    public var selectedPostFormat: PostFormat? = .discussion
+    public var suggestedTopics: [TopicSuggestion] = []
+    public var isSuggestingTopics: Bool = false
     public var selectedPersonaId: String = "everyday-redditor"
     public var selectedTones: Set<String> = ["Casual", "Direct"]
     public var steeringPrompt: String = ""
@@ -79,6 +87,8 @@ public final class AppState {
     private let agyClient = AgyClient()
     @ObservationIgnored
     private var generationTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var topicTask: Task<Void, Never>?
     @ObservationIgnored
     private var toastDismissTask: Task<Void, Never>?
 
@@ -113,6 +123,14 @@ public final class AppState {
         browser.onStatusToast = { [weak self] message, isError in
             self?.showToast(message, isError: isError)
         }
+        browser.onElementPicked = { [weak self] picked in
+            Task { @MainActor [weak self] in
+                await self?.handlePickedElement(picked)
+            }
+        }
+        browser.onPickerCancelled = { [weak self] in
+            self?.isPagePickerActive = false
+        }
 
         // Restore previous session tabs if any; otherwise start on a clean New Tab.
         browser.restoreSessionIfAvailable()
@@ -138,6 +156,21 @@ public final class AppState {
         Persona.find(id: selectedPersonaId)
     }
 
+    public var selectedComment: CommentNode? {
+        guard let id = selectedCommentId else { return nil }
+        return extractedContext.comment(id: id)
+    }
+
+    public var selectedCommentThread: [CommentNode] {
+        guard let id = selectedCommentId else { return [] }
+        return extractedContext.ancestorChain(for: id)
+    }
+
+    public var selectedFeedPost: FeedPostPreview? {
+        guard let id = selectedFeedPostId else { return nil }
+        return extractedContext.feedPosts.first(where: { $0.id == id })
+    }
+
     public func selectPlatform(_ platform: Platform) {
         selectedPlatformId = platform.id
         browser.load(urlString: platform.homeURL)
@@ -159,18 +192,176 @@ public final class AppState {
     public func extractActivePageContext(silent: Bool = false) async {
         isExtractingContext = true
         defer { isExtractingContext = false }
+        let previousURL = extractedContext.url
         let context = await browser.extractContext(for: activePlatform)
         extractedContext = context
-        if communityOverride.isEmpty && !context.community.isEmpty {
-            communityOverride = context.community
+
+        let navigatedToNewPage = previousURL != context.url
+        if navigatedToNewPage || communityOverride.isEmpty {
+            if !context.community.isEmpty {
+                communityOverride = context.community
+            }
         }
+        if navigatedToNewPage {
+            selectedFeedPostId = nil
+            suggestedTopics = []
+            selectedCommentId = context.focusedCommentId
+            // Adapt New Post basis cleanly to whether user is viewing a channel feed or a post thread.
+            if context.pageKind == .channelFeed {
+                newPostBasis = .channel
+            } else if context.pageKind == .postDetail || context.pageKind == .commentPermalink {
+                newPostBasis = .post
+            }
+        } else if let focused = context.focusedCommentId, selectedCommentId == nil {
+            selectedCommentId = focused
+        } else if let currentSelected = selectedCommentId, context.comment(id: currentSelected) == nil {
+            selectedCommentId = context.focusedCommentId
+        }
+
         if !silent {
             if context.hasContent {
-                showToast("Extracted context from \(activePlatform.name)")
+                let countNote: String
+                if context.pageKind == .channelFeed && !context.feedPosts.isEmpty {
+                    countNote = " (\(context.feedPosts.count) channel posts)"
+                } else if !context.commentNodes.isEmpty {
+                    countNote = " (\(context.commentNodes.count) comments)"
+                } else {
+                    countNote = ""
+                }
+                showToast("Extracted \(context.pageKind.displayLabel.lowercased()) from \(activePlatform.name)\(countNote)")
             } else {
                 showToast("Little text found on this page — use Manual Context if needed.", isError: false)
             }
         }
+    }
+
+    public func selectCommentForReply(_ comment: CommentNode?, highlightOnPage: Bool = true) {
+        selectedCommentId = comment?.id
+        useManualContext = false
+        if let comment, highlightOnPage {
+            Task {
+                await browser.highlightComment(id: comment.id, platform: activePlatform)
+            }
+        }
+    }
+
+    public func togglePagePicker(mode: String) async {
+        if isPagePickerActive {
+            isPagePickerActive = false
+            await browser.stopPagePicker()
+        } else {
+            isPagePickerActive = true
+            await browser.startPagePicker(platform: activePlatform, mode: mode)
+            showToast(mode == "post" ? "Click any post on the page (Esc to cancel)" : "Click any comment on the page (Esc to cancel)")
+        }
+    }
+
+    private func handlePickedElement(_ picked: PickedPageElement) async {
+        isPagePickerActive = false
+        isSidebarVisible = true
+        studioTab = .compose
+        useManualContext = false
+
+        // Refresh full page context first so ancestor chain / feed posts are up to date.
+        await extractActivePageContext(silent: true)
+
+        if picked.kind == "post" {
+            draftKind = .newPost
+            newPostBasis = .post
+            if let existing = extractedContext.feedPosts.first(where: {
+                (!picked.id.isEmpty && $0.id == picked.id) ||
+                (!picked.url.isEmpty && $0.url == picked.url) ||
+                (!picked.title.isEmpty && $0.title == picked.title)
+            }) {
+                selectedFeedPostId = existing.id
+            } else if !picked.title.isEmpty {
+                let synthetic = FeedPostPreview(
+                    id: picked.id.isEmpty ? UUID().uuidString : picked.id,
+                    title: picked.title,
+                    author: picked.author,
+                    url: picked.url
+                )
+                extractedContext.feedPosts.insert(synthetic, at: 0)
+                selectedFeedPostId = synthetic.id
+            }
+            showToast("Selected post for New Post inspiration")
+            return
+        }
+
+        draftKind = .reply
+        if !picked.id.isEmpty, let match = extractedContext.comment(id: picked.id) {
+            selectedCommentId = match.id
+            let chainLen = extractedContext.ancestorChain(for: match.id).count
+            showToast("Replying to \(match.displayAuthor) (thread depth \(chainLen))")
+            await browser.highlightComment(id: match.id, platform: activePlatform)
+        } else if !picked.body.isEmpty {
+            let fallbackId = picked.id.isEmpty ? "picked-\(UUID().uuidString.prefix(6))" : picked.id
+            let node = CommentNode(
+                id: fallbackId,
+                parentId: nil,
+                author: picked.author,
+                body: picked.body,
+                depth: 0,
+                isFocused: true
+            )
+            extractedContext.commentNodes.insert(node, at: 0)
+            selectedCommentId = node.id
+            showToast("Captured comment by \(node.displayAuthor)")
+        }
+    }
+
+    public func suggestPostTopics() {
+        guard !isSuggestingTopics else { return }
+        isSuggestingTopics = true
+        generationError = nil
+
+        let platform = activePlatform
+        let context = extractedContext
+        let basis = newPostBasis
+        let comm = communityOverride
+        let feedPost = selectedFeedPost
+        let hint = postTopic.isEmpty ? steeringPrompt : postTopic
+        let model = settings.selectedModel
+        let effort = settings.effortLevel
+        let agyOverride = settings.agyPathOverride
+
+        topicTask?.cancel()
+        topicTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isSuggestingTopics = false }
+            do {
+                let topics = try await self.generator.suggestTopics(
+                    platform: platform,
+                    context: context,
+                    basis: basis,
+                    communityOverride: comm,
+                    selectedFeedPost: feedPost,
+                    steeringHint: hint,
+                    model: model,
+                    effortLevel: effort,
+                    agyPathOverride: agyOverride
+                )
+                self.suggestedTopics = topics
+                self.showToast("Suggested \(topics.count) topics for \(comm.isEmpty ? platform.name : comm)")
+            } catch is CancellationError {
+                // Ignore
+            } catch {
+                self.generationError = error.localizedDescription
+            }
+        }
+    }
+
+    public func applyTopicSuggestion(_ suggestion: TopicSuggestion) {
+        postTopic = suggestion.title
+        if !suggestion.angle.isEmpty {
+            steeringPrompt = suggestion.angle
+        }
+        if let matchedFormat = PostFormat.allCases.first(where: {
+            $0.displayName.caseInsensitiveCompare(suggestion.format) == .orderedSame
+        }) {
+            selectedPostFormat = matchedFormat
+        }
+        showToast("Applied topic: \(suggestion.title.prefix(40))")
     }
 
     public func pullSelectedTextAsContext() async {
@@ -203,6 +394,11 @@ public final class AppState {
             context: extractedContext,
             manualContext: useManualContext ? manualContext : "",
             communityOverride: communityOverride,
+            targetCommentId: draftKind == .reply ? selectedCommentId : nil,
+            newPostBasis: newPostBasis,
+            selectedFeedPost: selectedFeedPost,
+            postTopic: postTopic,
+            postFormat: selectedPostFormat,
             persona: activePersona,
             tones: Persona.availableTones.filter { selectedTones.contains($0) },
             steeringPrompt: steeringPrompt,
@@ -398,7 +594,12 @@ public final class AppState {
             showToast("Draft is empty.", isError: true)
             return
         }
-        let outcome = await browser.insertReply(trimmed, platform: activePlatform)
+        let outcome = await browser.insertReply(
+            trimmed,
+            platform: activePlatform,
+            targetCommentId: draftKind == .reply ? selectedCommentId : nil,
+            postTitle: draftKind == .newPost ? editableTitle : nil
+        )
         switch outcome {
         case .inserted(let selector):
             showToast("Inserted into \(selector)")

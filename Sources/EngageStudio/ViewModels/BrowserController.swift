@@ -101,6 +101,26 @@ public final class BrowserTab: NSObject, Identifiable {
         }
         config.userContentController.add(adAccelProxy, name: "adAccelerator")
 
+        let pickerProxy = GuardMessageProxy { [weak self] body in
+            guard let self, let controller = self.controller else { return }
+            guard let dict = body as? [String: Any],
+                  let type = dict["type"] as? String else { return }
+            if type == "cancelled" {
+                controller.onPickerCancelled?()
+            } else if type == "picked" {
+                let picked = PickedPageElement(
+                    kind: (dict["kind"] as? String) ?? "comment",
+                    id: (dict["id"] as? String) ?? "",
+                    author: (dict["author"] as? String) ?? "",
+                    title: (dict["title"] as? String) ?? "",
+                    body: (dict["body"] as? String) ?? "",
+                    url: (dict["url"] as? String) ?? ""
+                )
+                controller.onElementPicked?(picked)
+            }
+        }
+        config.userContentController.add(pickerProxy, name: "studioPicker")
+
         view.navigationDelegate = self
         view.uiDelegate = self
         setupObservers()
@@ -216,6 +236,7 @@ public final class BrowserTab: NSObject, Identifiable {
         let ucc = webView.configuration.userContentController
         ucc.removeScriptMessageHandler(forName: "engageGuard")
         ucc.removeScriptMessageHandler(forName: "adAccelerator")
+        ucc.removeScriptMessageHandler(forName: "studioPicker")
         stopMediaAndCleanup()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -488,6 +509,15 @@ extension BrowserTab: WKUIDelegate {
     }
 }
 
+public struct PickedPageElement: Equatable, Sendable {
+    public let kind: String
+    public let id: String
+    public let author: String
+    public let title: String
+    public let body: String
+    public let url: String
+}
+
 @MainActor
 @Observable
 public final class BrowserController: NSObject {
@@ -546,6 +576,10 @@ public final class BrowserController: NSObject {
     public var onPageFinished: ((URL) -> Void)?
     @ObservationIgnored
     public var onStatusToast: ((String, Bool) -> Void)?
+    @ObservationIgnored
+    public var onElementPicked: ((PickedPageElement) -> Void)?
+    @ObservationIgnored
+    public var onPickerCancelled: (() -> Void)?
     @ObservationIgnored
     private var isRestoringSession: Bool = false
     @ObservationIgnored
@@ -1061,12 +1095,39 @@ public final class BrowserController: NSObject {
         }
     }
 
-    public func insertReply(_ text: String, platform: Platform) async -> InsertOutcome {
+    public func highlightComment(id: String, platform: Platform) async {
+        guard !activeTab.isNewTabPage else { return }
+        let script = PageScripts.highlightCommentScript(commentId: id, platform: platform)
+        _ = try? await activeTab.webView.evaluateJavaScript(script)
+    }
+
+    public func startPagePicker(platform: Platform, mode: String) async {
+        guard !activeTab.isNewTabPage else { return }
+        let script = PageScripts.startPickerScript(platform: platform, mode: mode)
+        _ = try? await activeTab.webView.evaluateJavaScript(script)
+    }
+
+    public func stopPagePicker() async {
+        guard !activeTab.isNewTabPage else { return }
+        _ = try? await activeTab.webView.evaluateJavaScript(PageScripts.stopPickerScript)
+    }
+
+    public func insertReply(
+        _ text: String,
+        platform: Platform,
+        targetCommentId: String? = nil,
+        postTitle: String? = nil
+    ) async -> InsertOutcome {
         guard !activeTab.isNewTabPage else {
             Self.copyToClipboard(text)
             return .copiedFallback(reason: "New Tab open — copied draft to clipboard.")
         }
-        let script = PageScripts.insertTextScript(text: text, platform: platform)
+        let script = PageScripts.insertTextScript(
+            text: text,
+            platform: platform,
+            targetCommentId: targetCommentId,
+            postTitle: postTitle
+        )
         do {
             let raw = try await activeTab.webView.evaluateJavaScript(script)
             if let jsonString = raw as? String,

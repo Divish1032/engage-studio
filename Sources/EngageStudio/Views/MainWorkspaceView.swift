@@ -177,6 +177,8 @@ public struct MainWorkspaceView: View {
                 shieldButton
 
                 Button {
+                    state.isSidebarVisible = true
+                    state.studioTab = .compose
                     Task { await state.extractActivePageContext() }
                 } label: {
                     if state.isExtractingContext {
@@ -188,7 +190,7 @@ public struct MainWorkspaceView: View {
                     }
                 }
                 .disabled(state.browser.activeTab.isNewTabPage)
-                .help("Extract thread/post context from the active page (⌘⇧E)")
+                .help("Open Studio and extract post/thread context from the active page (⌘⇧E)")
 
                 Button {
                     state.browser.createNewTab(switchToTab: true)

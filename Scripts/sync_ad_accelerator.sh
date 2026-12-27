@@ -2,8 +2,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-EXT_ROOT="${1:-/Users/itachi/Documents/Github/chrome-extensions/ad-accelerator/outputs}"
+EXT_ROOT="${1:-${AD_ACCELERATOR_DIR:-}}"
 DEST_DIR="$ROOT_DIR/Resources/AdAccelerator"
+
+if [[ -z "$EXT_ROOT" ]]; then
+  echo "Usage: $0 <path-to-ad-accelerator-outputs-dir>" >&2
+  echo "   or: AD_ACCELERATOR_DIR=/path/to/ad-accelerator/outputs $0" >&2
+  exit 1
+fi
 
 # Find the newest ad-accelerator-X.Y.Z directory (excluding zips, site, store, etc.)
 SRC_DIR="$(find "$EXT_ROOT" -maxdepth 1 -type d -name 'ad-accelerator-[0-9]*' | sort -V | tail -n 1)"
