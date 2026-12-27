@@ -1,5 +1,10 @@
 # Engage Studio
 
+[![CI](https://github.com/Divish1032/engage-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/Divish1032/engage-studio/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black.svg)](#requirements)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0%2B-F05138.svg)](#requirements)
+
 A fast, private, native macOS **SwiftUI + WKWebView** browser paired with a thread-aware **AI Writing Studio** — built with **zero external Swift dependencies**.
 
 Browse normally in a clean 2-row tabbed browser (with fullscreen video, built-in ad/tracker/popup protection, local history, and session restore), then toggle open the **Studio** sidebar whenever you want to extract a nested comment thread, pick a specific comment on the page, brainstorm new post topics for a channel, and draft human-sounding replies or posts via your local `agy` CLI.
@@ -42,7 +47,7 @@ Browse normally in a clean 2-row tabbed browser (with fullscreen video, built-in
 
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/<your-username>/engage-studio.git
+git clone https://github.com/Divish1032/engage-studio.git
 cd engage-studio
 ```
 

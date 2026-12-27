@@ -12,7 +12,7 @@ Thank you for considering contributing to **Engage Studio**! This project aims t
 ## Development Setup
 
 ```bash
-git clone https://github.com/<your-username>/engage-studio.git
+git clone https://github.com/Divish1032/engage-studio.git
 cd engage-studio
 
 # Run the unit test suite
